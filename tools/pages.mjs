@@ -1,0 +1,31 @@
+import {readFile, writeFile, copyFile, mkdir, readdir, unlink} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
+import {join} from 'node:path'
+
+const out='_site'
+const run=(...args)=>execFileSync(process.execPath,args,{stdio:'inherit'})
+run('tools/gamekit.mjs','--check')
+await mkdir(out,{recursive:true})
+const home=await readFile('index.html','utf8')
+await writeFile(join(out,'index.html'),home.replaceAll('/index.html"','/"'))
+const toys=(await readdir('.',{withFileTypes:true})).filter(d=>d.isDirectory() && home.includes('./'+d.name+'/index.html'))
+if(!toys.length)throw Error('No linked toys')
+for(const {name} of toys){
+  const dir=join(out,name)
+  await mkdir(dir,{recursive:true})
+  let html=await readFile(join(name,'index.html'),'utf8')
+  html=html.replace('<html lang=ko>','<html lang=ko><head>').replace('</style>','</style></head><body>').replace('</html>','</body></html>')
+  const scripts=[...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m=>m[1])
+  for(const path of scripts)await copyFile(join(name,path),join(dir,path.split('/').pop()))
+  html=html.replaceAll('../shared/gamekit.js','gamekit.js')
+  await writeFile(join(dir,'index.html'),html)
+  for(const asset of ['cover.png','THREE-LICENSE.txt']){
+    if((await readdir(name)).includes(asset))await copyFile(join(name,asset),join(dir,asset))
+  }
+  const build='.browser-kit/browser-build.mjs'
+  const config=join('.browser-kit',name+'.json')
+  await writeFile(config,JSON.stringify({classic:true}))
+  run(build,'stage',dir,config)
+  for(const path of scripts)await unlink(join(dir,path.split('/').pop()))
+  run(build,'verify',dir,config)
+}

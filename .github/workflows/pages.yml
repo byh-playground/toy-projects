@@ -1,0 +1,50 @@
+name: Pages
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: e2c168887a1ade35c26a9c6be487b1352d68646f
+          path: .browser-kit
+          sparse-checkout: |
+            /browser-build.mjs
+            /browser-loader.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: npm install --no-save --no-audit --no-fund esbuild@0.28.2 playwright-core@1.56.1
+      - run: node tools/pages.mjs
+      - run: node tools/check-pages.cjs
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency: github-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
