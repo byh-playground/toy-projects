@@ -1,0 +1,13 @@
+<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>물감 원정대 · Twist</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;height:100dvh;background:radial-gradient(#345859,#13212e);font-family:"Malgun Gothic",sans-serif;color:#222643;user-select:none}
+main{width:min(100vw,52.5dvh);aspect-ratio:420/800;position:relative;container-type:inline-size;background:#fff9e9;overflow:hidden}
+canvas{display:block;width:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+footer{position:absolute;inset:auto 0 0;height:26%;background:linear-gradient(#37504a,#1e3337);border-top:1cqw solid #ffe3a1;padding:3.4cqw;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:auto 1fr;gap:3cqw}
+header{grid-column:span 3;color:white;display:flex;align-items:center;justify-content:space-between;font-size:3.6cqw;font-weight:800}
+button{font:inherit;border:none;font-weight:900;cursor:pointer;background:linear-gradient(#fffdf3,#f4e3bb);border-radius:3cqw;color:#222643;border:solid .7cqw white;box-shadow:0 1cqw #b09978,0 1.8cqw #15282b;font-size:3.6cqw;padding:1.8cqw 1cqw;display:grid;place-items:center;gap:1cqw}
+button:active{transform:translateY(2px)}small{color:#616687;font-size:3cqw}b{background:#ffcf46;border-radius:2cqw;padding:1.4cqw;width:90%;font-size:3.5cqw}button:disabled b{background:#dfdfeb;color:#70738a}button:disabled{cursor:default}svg{height:8cqw;width:10cqw}#gold{color:#ffda60}
+</style>
+<main><canvas width=840 height=1600 aria-label="금색 손잡이를 원을 그리며 돌려 물감을 짜세요"></canvas>
+<footer><header>작업대 <span id=gold></span></header></footer></main>
+<script src="scenery.js"></script><script src="battle.js"></script><script src="game.js"></script></html>
