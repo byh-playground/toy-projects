@@ -8,8 +8,8 @@ const sky = new THREE.HemisphereLight(0xfff9ed, 0x9fafa9, 1.75);
 scene.add(sky, sun);
 const world = new THREE.Scene();
 world.add(sun.clone(), sky.clone());
-const scenery = createScenery(world),
-    renderWorld = landscapePass(renderer, world, camera);
+let scenery;
+const renderWorld = landscapePass(renderer, world, camera);
 const X = Battlefield.coreX,
     machine = createMachine(scene, X);
 let yaw = 0,
@@ -74,7 +74,7 @@ function ui({ coins, lv, cost }) {
         b.querySelector('small').textContent = [
             '×' + Battlefield.speed(lv[0]).toFixed(2),
             lv[1] + '구',
-            '위력 ×' + ((Battlefield.radius(lv[2]) / 14) ** 2).toFixed(2),
+            '위력 ×' + Battlefield.strength(Battlefield.radius(lv[2])).toFixed(2),
         ][i];
         b.querySelector('b').textContent = max ? 'MAX' : cost[i] + ' G';
     });
@@ -142,14 +142,38 @@ c.onlostpointercapture = () => {
     host.send({ hold: false });
 };
 defeat.oncancel = (e) => e.preventDefault();
-document.querySelector('#again').onclick = () => host.send({ restart: true });
+const names = ['풍차 초원', '단풍 고개', '붉은 협곡', '눈꽃 능선', '황혼의 성채'];
+const action = document.querySelector('#again');
+action.onclick = () => host.send(pose.cleared ? { next: true } : { restart: true });
+function loadMap(next) {
+    const materials = new Set(),
+        geometries = new Set();
+    for (const item of [...world.children]) {
+        if (item.isLight) continue;
+        item.traverse((o) => {
+            if (o.geometry) geometries.add(o.geometry);
+            if (o.material) materials.add(o.material);
+            if (o.isInstancedMesh) o.dispose();
+        });
+        world.remove(item);
+    }
+    for (const resource of [...materials, ...geometries]) resource.dispose();
+    Terrain.configure(next.seed, next.stage);
+    scenery = createScenery(world);
+    yaw = 0;
+    view();
+    held = false;
+    orbit = null;
+    last = null;
+}
 function receive(next) {
+    if (!pose || pose.seed !== next.seed) loadMap(next);
     if (!pose || next.coins !== pose.coins || next.lv.some((v, i) => v !== pose.lv[i])) ui(next);
     pose = next;
     core.hp = next.hp;
     core.hit = next.hit;
     battle.receive(next);
-    if (next.hp > 0 && defeat.open) defeat.close();
+    if (next.hp > 0 && !next.cleared && defeat.open) defeat.close();
 }
 function frame() {
     const { time, a, swelling, flow, front, tail, kills: lastKills, lv } = pose;
@@ -159,8 +183,18 @@ function frame() {
     battle.draw(camera, pose);
     renderWorld(scene);
     g.clearRect(0, 0, 420, 800);
-    if (!core.hp && !defeat.open) {
-        defeat.querySelector('p').innerHTML = '패배 · ' + lastKills + '마리 처치<br>골드와 강화는 그대로 유지됩니다.';
+    if ((!core.hp || pose.cleared) && !defeat.open) {
+        const final = pose.stage === Balance.stages.length;
+        const title = pose.cleared ? (final ? '원정 성공!' : names[pose.stage - 1] + ' 방어 성공') : '코어가 깨졌어요';
+        defeat.querySelector('h2').textContent = title;
+        const summary = pose.cleared ? '남은 코어 체력 ' + core.hp : '남은 적 ' + (pose.total - lastKills) + '마리';
+        const hint = pose.cleared && final ? '새 원정은 처음부터 시작합니다.' : '골드와 강화는 유지됩니다.';
+        defeat.querySelector('p').innerHTML = lastKills + '마리 처치 · ' + summary + '<br>' + hint;
+        action.textContent = pose.cleared
+            ? final
+                ? '새 원정 시작'
+                : '다음 전장 · ' + names[pose.stage]
+            : '다시 도전 · ' + names[pose.stage - 1];
         defeat.showModal();
     }
     if (time < 10 || orbit) {
@@ -173,10 +207,11 @@ function frame() {
     if (core.hp) rect(130, 541, 0.76 * core.hp, 10, 5, core.hp > 30 ? '#37ead6' : '#ff755e');
     label('코어 체력이 0이 되면 패배', 24, 573, 13, '#ffe39b', 'left');
     rect(13, 13, 394, 50, 16, '#203537ef', 3, white);
-    label('물감 원정대', 30, 45, 20, white, 'left');
-    label('STAGE ' + (1 + M.floor(lastKills / 10)), 260, 41, 15, golden);
-    label((lastKills % 10) + ' / 10', 364, 41, 15, white);
-    for (let i = 0; i < 10; i++) rect(218 + 17 * i, 50, 14, 3, 1, i < lastKills % 10 ? golden : '#70817a');
+    label('STAGE ' + pose.stage + ' / ' + Balance.stages.length, 29, 37, 13, golden, 'left');
+    label(names[pose.stage - 1], 29, 55, 15, white, 'left');
+    label('남은 적 ' + (pose.total - lastKills) + ' / ' + pose.total, 387, 40, 15, white, 'right');
+    rect(180, 48, 207, 5, 2, '#70817a');
+    if (lastKills) rect(180, 48, (207 * lastKills) / pose.total, 5, 2, golden);
     const crank = new THREE.Vector3(X, 394, 0).project(camera);
     const x = (crank.x + 1) * 210,
         y = (1 - crank.y) * 296 - 63;
@@ -200,7 +235,7 @@ async function start() {
     if (!source && location.protocol !== 'file:') {
         source = (
             await Promise.all(
-                ['field', 'physics', 'army', 'simulation'].map(async (name) => {
+                ['balance', 'terrain', 'field', 'physics', 'army', 'simulation'].map(async (name) => {
                     const res = await fetch(name + '.js');
                     if (!res.ok) throw Error('Unable to load ' + name);
                     return res.text();

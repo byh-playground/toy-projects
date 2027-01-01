@@ -1,11 +1,16 @@
 class Battlefield {
     static coreX = -145;
     static height(z) {
-        const u = Math.max(0, Math.min(1, (-z - 300) / 1250));
-        return 180 * u * u * (3 - 2 * u);
+        return Terrain.height(z);
     }
     static center(z) {
-        return -z * 0.22;
+        return Terrain.center(z);
+    }
+    static width(z) {
+        return Terrain.width(z);
+    }
+    static strength(radius) {
+        return Balance.strength[Math.round((radius - 14) / 1.5)];
     }
     static outlets(count) {
         return Array.from({ length: count }, (_, i) => {
@@ -17,7 +22,7 @@ class Battlefield {
         return 14 + (level - 1) * 1.5;
     }
     static speed(level) {
-        return 1 + 0.22 * (level - 1);
+        return Balance.speed[level - 1];
     }
-    static maxLevels = [7, 3, 5];
+    static maxLevels = Balance.prices.map((row) => row.length + 1);
 }

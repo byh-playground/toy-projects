@@ -1,8 +1,8 @@
 // Simulation only. The worker owns the fixed step and publishes render snapshots.
 class Army {
     static math = GameKit.deterministic.deterministicMath;
-    static columns = 7;
-    static rankDepth = 150;
+    static columns = Balance.columns;
+    static formationDepth = 1200;
     static entryZ = -1550;
     static windupMs = 200;
     static recoveryMs = 150;
@@ -10,25 +10,26 @@ class Army {
     static refreshMs = 300;
     static separationScale = 1.07;
 
-    constructor(core, fx) {
+    constructor(core, fx, config) {
+        this.config = config;
         this.core = core;
         this.fx = fx;
         this.solve = createContacts(core);
         this.uid = this.serial = this.kills = this.earned = 0;
-        this.tick = this.marched = 0;
+        this.arrival = 0;
         this.team = [];
         this.foes = [];
         // One long formation. Depth offsets spread the front rank's arrival times.
-        for (let rank = 0; rank < 8; rank++) {
+        for (let rank = 0; rank < config.opening; rank++) {
             for (let file = 0; file < Army.columns; file++) {
-                this.reinforce(-310 - rank * Army.rankDepth - (file * Army.rankDepth) / Army.columns);
+                this.reinforce(-310 - ((rank + file / Army.columns) * Army.formationDepth) / config.opening);
             }
         }
     }
 
     unit(x, z, r, hostile, boss = false) {
-        const power = (r / 14) ** 2;
-        const max = hostile ? (boss ? 12 : 3) * (1 + Math.floor(this.serial / 10) * 0.06) : 3 * power;
+        const power = hostile ? 0 : Battlefield.strength(r);
+        const max = hostile ? (boss ? 12 : 3) : 3 * power;
         const body = r * Army.separationScale + 4.5;
         return {
             id: ++this.uid,
@@ -67,9 +68,15 @@ class Army {
     reinforce(z) {
         const rank = Math.floor(this.serial / Army.columns);
         const lane = ((this.serial * 3) % Army.columns) - 3;
-        const offset = lane * 64 + (rank % 2 ? 13 : -13);
-        const boss = (this.serial + 1) % 10 === 0;
-        const a = this.unit(Battlefield.center(z) + offset, z, boss ? 29 : 18, true, boss);
+        const offset = lane * 0.29 + (rank % 2 ? 0.045 : -0.045);
+        const boss = (this.serial + 1) % Balance.bossEvery === 0;
+        const a = this.unit(
+            Battlefield.center(z) + offset * (Battlefield.width(z) - (boss ? 36 : 24)),
+            z,
+            boss ? 29 : 18,
+            true,
+            boss,
+        );
         a.offset = offset;
         this.foes.push(a);
         this.serial++;
@@ -103,6 +110,7 @@ class Army {
             }
             if (!best) break;
         }
+        a.offset = (((a.id * 3) % Army.columns) - 3) * 0.28;
         a.kx = (a.x - base.x) * 1.7;
         a.kz = (a.z - base.z) * 1.7;
         this.team.push(a);
@@ -116,12 +124,15 @@ class Army {
 
     acquire(a) {
         let target = a.target;
-
         let best = target ? Army.distanceSq(a, target) : Infinity;
-        for (const b of a.hostile ? this.team : this.foes) {
+        const other = a.hostile ? this.team : this.foes;
+        const range = a.hostile ? 170 : 280;
+        for (const b of other) {
             if (b.hp <= 0) continue;
             const d = Army.distanceSq(a, b);
-            if (d <= (a.hostile ? 170 : 410) ** 2 && d * 1.2 < best) {
+            // Turn back for enemies who slipped past, even beyond normal sight.
+            if (d > range ** 2 && (a.hostile || b.z < a.z - 75)) continue;
+            if (d * 1.2 < best) {
                 target = b;
                 best = d;
             }
@@ -131,25 +142,49 @@ class Army {
         a.refresh = this.clock.start(Army.refreshMs);
     }
 
-    formation(a, speed) {
-        if (a.hostile) {
-            const ahead = a.z + speed;
-            a.vx = Battlefield.center(ahead) + a.offset - a.x;
-            a.vz = speed;
-        } else {
-            // Spread out in front of the crystal. Resume guarding when the slope is clear.
-            const dx = this.core.x + 145 + ((a.id % 9) - 4) * 53 - a.x;
-            const dz = -215 + (Math.floor(a.id / 9) % 7) * 52 - a.z;
-            const pace = Math.min(3, 105 / Math.max(1, Army.math.hypot(dx, dz)));
-            a.vx = dx * pace;
-            a.vz = dz * pace;
+    steer(a, dx, dz, stride) {
+        const length = Army.math.hypot(dx, dz) || 1;
+        a.ux = dx / length;
+        a.uz = dz / length;
+        const cx = a.x - this.core.x,
+            cz = a.z - this.core.z;
+        const n = Army.math.hypot(cx, cz) || 1;
+        if (!a.target?.core && n < this.core.r + a.body + 18 && cx * a.ux + cz * a.uz < 0) {
+            const side = cx * a.uz - cz * a.ux >= 0 ? 1 : -1;
+            a.ux = (-side * cz) / n;
+            a.uz = (side * cx) / n;
         }
+        a.vx = stride * a.ux;
+        a.vz = stride * a.uz;
+        // A blocked fighter peels off to one side until it can approach again.
+        if (a.blocked > 0.15) {
+            const side = a.id % 2 ? 1 : -1;
+            a.vx = stride * (0.4 * a.ux - side * a.uz);
+            a.vz = stride * (0.4 * a.uz + side * a.ux);
+        }
+        const center = Battlefield.center(a.z);
+        const edge = Battlefield.width(a.z) - a.body;
+        const error = a.x - center;
+        if (Math.abs(error) > edge) {
+            const inward = Math.min(stride, (Math.abs(error) - edge) * 5);
+            a.vx = error > 0 ? Math.min(a.vx, -inward) : Math.max(a.vx, inward);
+        }
+    }
+
+    formation(a, speed) {
+        const ahead = Math.max(Army.entryZ, Math.min(0, a.z + (a.hostile ? 90 : -90)));
+        const x = Battlefield.center(ahead) + a.offset * (Battlefield.width(ahead) - a.body);
+        const distance = Army.math.hypot(x - a.x, ahead - a.z);
+        this.steer(a, x - a.x, ahead - a.z, Math.min(a.hostile ? speed : 105, 3 * distance));
         const hop = a.hostile ? 4 : 8;
         a.y = hop * Math.abs(Army.math.sin(a.age * 9 + a.id)) * Math.min(1, (Math.abs(a.vx) + Math.abs(a.vz)) / 30);
     }
-
     pursue(a, dt, speed) {
         a.age += dt;
+        const progress = (a.x - a.prevX) * a.ux + (a.z - a.prevZ) * a.uz;
+        a.blocked = (a.vx || a.vz) && progress < 10 * dt && a.blocked < 0.55 ? a.blocked + dt : 0;
+        a.prevX = a.x;
+        a.prevZ = a.z;
         a.vx = a.vz = 0;
         a.cool = this.clock.advance(a.cool);
         a.recoveryLeft = this.clock.advance(a.recoveryLeft);
@@ -163,8 +198,6 @@ class Army {
             a.refresh = 0;
         }
         if (!a.hostile && a.age < 0.14) return;
-        if (a.hostile && a.z < -500 && !a.target && !this.team.some((b) => Army.distanceSq(a, b) < 170 ** 2))
-            return this.formation(a, speed);
         if (!a.wind && a.refresh <= 0) this.acquire(a);
         const b = a.target;
         if (!b) return this.formation(a, speed);
@@ -176,17 +209,7 @@ class Army {
         if (d * d + dy * dy > reach * reach) {
             a.wind = a.windLeft = 0;
             if (!a.recoil) {
-                const stride = a.hostile ? 88 : 135;
-                a.vx = a.ux * stride;
-                a.vz = a.uz * stride;
-                const dx = a.x - this.core.x,
-                    dz = a.z - this.core.z,
-                    n = Army.math.hypot(dx, dz) || 1;
-                if (!b.core && n < this.core.r + a.body + 14 && dx * a.ux + dz * a.uz < 0) {
-                    const side = dx * a.uz - dz * a.ux >= 0 ? 1 : -1;
-                    a.vx = ((-side * dz) / n) * stride;
-                    a.vz = ((side * dx) / n) * stride;
-                }
+                this.steer(a, b.x - a.x, b.z - a.z, a.hostile ? 88 : 135);
             }
             a.y = (a.hostile ? 4 : 11) * Math.abs(Army.math.sin(a.age * 10));
             return;
@@ -237,13 +260,11 @@ class Army {
     step(dt) {
         if (this.core.hp <= 0) return;
         this.clock ??= GameKit.deterministic.tickTime({ tickRate: Math.round(1 / dt) });
-        const timeMs = this.clock.tickToMs(++this.tick);
-        const speed = Math.min(90, 27 + timeMs * 0.00055);
-        this.marched += speed * dt;
-        const spacing = Army.rankDepth / Army.columns;
-        while (this.marched >= spacing) {
-            this.marched -= spacing;
-            this.reinforce(Army.entryZ + this.marched);
+        const speed = this.config.speed;
+        if (this.serial < this.config.total) {
+            this.arrival = this.clock.every(this.arrival, this.config.spacing, () => {
+                if (this.serial < this.config.total) this.reinforce(Army.entryZ);
+            });
         }
         const all = this.team.concat(this.foes);
         for (const a of all) if (a.hp > 0) this.pursue(a, dt, speed);

@@ -1,11 +1,20 @@
 class ToySimulation {
-    constructor() {
-        this.coins = 10;
+    constructor(seed = 1) {
+        this.seed = seed;
+        this.newRun();
+    }
+    newRun() {
+        this.stage = 1;
+        this.coins = Balance.startingGold;
         this.lv = [1, 1, 1];
-        this.cost = [10, 25, 15];
+        this.cost = Balance.cost(this.lv);
         this.reset();
     }
     reset() {
+        this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
+        Terrain.configure(this.seed, this.stage);
+        this.rules = Balance.stages[this.stage - 1];
+        this.cleared = false;
         this.time =
             this.a =
             this.w =
@@ -22,12 +31,26 @@ class ToySimulation {
         this.bursts = [];
         this.deaths = [];
         this.core = { x: Battlefield.coreX, y: 0, z: 0, r: 33, hp: 100, max: 100, hit: 0, core: true };
-        this.army = new Army(this.core, {
-            burst: (...args) => this.bursts.push(args),
-            death: (u) => this.deaths.push([u.x, u.y, u.z, u.r, u.hostile, u.boss]),
-        });
+        this.army = new Army(
+            this.core,
+            {
+                burst: (...args) => this.bursts.push(args),
+                death: (u) => this.deaths.push([u.x, u.y, u.z, u.r, u.hostile, u.boss]),
+            },
+            this.rules,
+        );
     }
     input(cmd) {
+        if (this.cleared) {
+            if (cmd.next) {
+                if (this.stage === Balance.stages.length) this.newRun();
+                else {
+                    this.stage++;
+                    this.reset();
+                }
+            }
+            return;
+        }
         if (!this.core.hp) {
             if (cmd.restart) this.reset();
             return;
@@ -36,8 +59,9 @@ class ToySimulation {
             const i = cmd.buy;
             if (this.lv[i] < Battlefield.maxLevels[i] && this.coins >= this.cost[i]) {
                 this.coins -= this.cost[i];
-                this.cost[i] *= 2;
+
                 this.lv[i]++;
+                this.cost = Balance.cost(this.lv);
             }
         } else if (cmd.hold === true) {
             if (this.release && !this.open) this.high = Math.min(1, Math.abs(this.a) / (4 * Math.PI));
@@ -58,7 +82,7 @@ class ToySimulation {
         this.high = Math.max(turn, this.high);
     }
     step(dt) {
-        if (this.core.hp <= 0) return;
+        if (this.core.hp <= 0 || this.cleared) return;
         this.time += dt;
         const speed = Battlefield.speed(this.lv[0]);
         if (!this.held && !this.release) {
@@ -105,6 +129,7 @@ class ToySimulation {
         const before = this.army.earned;
         this.army.step(dt);
         this.coins += this.army.earned - before;
+        this.cleared = this.core.hp > 0 && this.army.kills === this.rules.total;
     }
     snapshot() {
         const { time, a, swelling, flow, front, tail, held, open, release, coins, lv, cost, army, core } = this;
@@ -141,6 +166,10 @@ class ToySimulation {
             lv: lv.slice(),
             cost: cost.slice(),
             kills: army.kills,
+            stage: this.stage,
+            total: this.rules.total,
+            seed: this.seed,
+            cleared: this.cleared,
             hp: core.hp,
             hit: core.hit,
             units,
