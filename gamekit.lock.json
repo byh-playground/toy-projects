@@ -6,13 +6,17 @@
     "motion": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/motion.js",
     "input": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/input.js",
     "contact-solver": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/contact-solver.js",
-    "geometry": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/geometry.js"
+    "geometry": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/geometry.js",
+    "simulation-host": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/simulation-host.js",
+    "deterministic": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/deterministic.js"
   },
   "sha256": {
     "motion": "5901e230a12e0ee547bf0b9b9b64b2b8c6946ce890063855f62124eff8c40cd3",
     "input": "5b71153c62daed99f2101111f40b108f250ad0265ee9dbc0524bf5f2be3eeee3",
     "contact-solver": "84384af79cbcd4facbe52faf91a8bbfd1a6beae35910accffa19fd4818de03e7",
-    "geometry": "2172466785d181ba35fc3e240fde390574be5970566574f5142ceacbd2b31eef"
+    "geometry": "2172466785d181ba35fc3e240fde390574be5970566574f5142ceacbd2b31eef",
+    "simulation-host": "0dd91924995e4b06bf97b477215c94ca06e2960ddf126c86c39a7e802e2655fe",
+    "deterministic": "a71297486a84dd489be59dd7ad532831bb9f55c902e0a384b694ff237fb48df6"
   },
-  "bundleSha256": "87b9dc49d7a401bdd843f04d65327d52f746248729eb28fc0634bd527daa244c"
+  "bundleSha256": "f4f382a959315b76d17bfa0d6c0f92c42319d3023b073741bfe74e9147606cce"
 }
