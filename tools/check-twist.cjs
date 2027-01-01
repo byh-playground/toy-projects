@@ -7,6 +7,19 @@ async function test() {
     try {
         const p = await browser.newPage({ viewport: { width: 420, height: 800 }, hasTouch: true, isMobile: true });
         const errors = [];
+        // Fix only the seed and clock in this replay. Use production combat, input and rendering.
+        await p.route('**/host.js', async (route) => {
+            const source = require('node:fs').readFileSync(path.resolve(__dirname, '../twist-paint/host.js'), 'utf8');
+            await route.fulfill({
+                contentType: 'text/javascript',
+                body: source
+                    .replace(/new ToySimulation\(crypto.*\)/, 'new ToySimulation(42)')
+                    .replace(
+                        'debt+=Math.min((now-last)*.001,.12)',
+                        'debt = Math.min(60,Math.max(0,(globalThis.replaySeconds||0)*tickRate-tick))*stepSeconds + 1e-9',
+                    ),
+            });
+        });
         p.on('pageerror', (e) => errors.push(e.message));
         await p.goto(pathToFileURL(path.resolve(__dirname, '../index.html')).href);
         await p.locator('a[href*="twist-paint"]').tap();
@@ -23,6 +36,7 @@ async function test() {
                 });
             await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         }
+        await p.evaluate(() => (window.replaySeconds = 1));
         await gesture([
             [325, 425],
             [301, 425],
@@ -37,10 +51,16 @@ async function test() {
         );
         await gesture(crank);
         assert.deepEqual(errors, []);
-        await p.waitForFunction(() => pose.coins >= 25);
+        await p.reload();
+        await p.evaluate(() => (window.replaySeconds = 15));
+        await p.waitForFunction(
+            () => typeof pose !== 'undefined' && pose && pose.time > 14.99 && pose.coins >= pose.cost[1],
+            null,
+            { timeout: 60000 },
+        );
         await p.locator('footer button').nth(1).tap();
-        await p.waitForFunction(() => pose.lv[1] === 2);
-        await p.waitForFunction(() => pose.units.filter((u) => !u.hostile).length > 11, null, { timeout: 40000 });
+        await p.evaluate(() => (window.replaySeconds = 26));
+        await p.waitForFunction(() => pose.time >= 25.99 && pose.lv[1] === 2, null, { timeout: 60000 });
         const result = await p.evaluate((initial) => {
             const allies = pose.units.filter((u) => !u.hostile);
             const marched = pose.units.some((u) =>
@@ -49,19 +69,31 @@ async function test() {
             return { allies: allies.length, marched, kills: pose.kills, core: pose.hp };
         }, initial);
         console.log(result);
-        assert(result.marched && result.kills > 0 && result.core > 0);
-        await p.reload();
-        await p.waitForFunction(() => typeof pose !== 'undefined' && pose);
+        assert(result.marched && result.kills > 0 && result.core > 0 && result.allies > 11);
+        await p.evaluate(() => (window.replaySeconds = 40));
+        await p.waitForFunction(() => pose.cleared && defeat.open, null, { timeout: 90000 });
+        const won = await p.evaluate(() => [pose.stage, pose.seed, pose.kills, pose.total, pose.coins, pose.lv]);
+        assert.equal(won[2], 56);
+        await p.locator('#again').tap();
+        await p.evaluate(() => (window.replaySeconds += 0.5));
+        await p.waitForFunction(() => pose.stage === 2 && !defeat.open);
+        const second = await p.evaluate(() => [pose.stage, pose.seed, pose.kills, pose.total, pose.coins, pose.lv]);
+        assert.notEqual(second[1], won[1]);
+        assert.deepEqual(second.slice(2), [0, 91, won[4], won[5]]);
+
         const [x, y] = await p.evaluate(() => {
             const v = new THREE.Vector3(X, 394, 0).project(camera);
             return [(v.x + 1) * 210, (1 - v.y) * 296];
         });
         await p.mouse.move(x, y);
         await p.mouse.down();
+        await p.evaluate(() => (window.replaySeconds += 24));
         await p.locator('dialog').waitFor({ state: 'visible', timeout: 45000 });
         await p.mouse.up();
         await p.locator('#again').tap();
+        await p.evaluate(() => (window.replaySeconds += 0.5));
         await p.waitForFunction(() => pose.hp === 100 && pose.kills === 0 && !defeat.open);
+        assert(await p.evaluate(() => pose.stage === 2 && pose.lv[1] === 2));
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();

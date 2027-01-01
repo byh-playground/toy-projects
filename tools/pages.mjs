@@ -22,7 +22,9 @@ for (const { name } of toys) {
         .replace('</html>', '</body></html>');
     if (name === 'twist-paint') {
         const sources = await Promise.all(
-            ['field', 'physics', 'army', 'simulation'].map((path) => readFile(join(name, path + '.js'), 'utf8')),
+            ['balance', 'terrain', 'field', 'physics', 'army', 'simulation'].map((path) =>
+                readFile(join(name, path + '.js'), 'utf8'),
+            ),
         );
         html = html.replace(/<script src="(?:physics|army|simulation)\.js"><\/script>/g, '');
         await writeFile(

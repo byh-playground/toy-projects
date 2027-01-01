@@ -12,6 +12,10 @@ const toyPoseKeys = [
     'release',
     'coins',
     'kills',
+    'stage',
+    'total',
+    'seed',
+    'cleared',
     'hp',
     'hit',
 ];
@@ -34,7 +38,7 @@ const toyUnitKeys = [
 ];
 const toyRuntime = `
 export function createSimulationRuntime(io, {fields, unitFields, frameBytes}){
-  const sim = new ToySimulation()
+  const sim = new ToySimulation(crypto.getRandomValues(new Uint32Array(1))[0])
   let tick = 0, last = performance.now(), debt = 0
   function publish(){
     const pose = sim.snapshot()
@@ -116,7 +120,7 @@ async function createToyHost(workerSource, onFrame, onError = console.error) {
         bursts = [];
         deaths = [];
         for (const field of toyPoseKeys) frame[field] = row[i++];
-        for (const flag of ['held', 'open', 'release']) frame[flag] = !!frame[flag];
+        for (const flag of ['held', 'open', 'release', 'cleared']) frame[flag] = !!frame[flag];
         frame.lv = [row[i++], row[i++], row[i++]];
         frame.cost = [row[i++], row[i++], row[i++]];
         const count = row[i++];
