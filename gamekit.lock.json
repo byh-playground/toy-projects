@@ -1,0 +1,18 @@
+{
+  "repository": "byh-playground/bloom-gamekit",
+  "version": "0.87.6",
+  "tag": "0.87.6",
+  "modules": {
+    "motion": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/motion.js",
+    "input": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/input.js",
+    "contact-solver": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/contact-solver.js",
+    "geometry": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.87.6/geometry.js"
+  },
+  "sha256": {
+    "motion": "5901e230a12e0ee547bf0b9b9b64b2b8c6946ce890063855f62124eff8c40cd3",
+    "input": "5b71153c62daed99f2101111f40b108f250ad0265ee9dbc0524bf5f2be3eeee3",
+    "contact-solver": "84384af79cbcd4facbe52faf91a8bbfd1a6beae35910accffa19fd4818de03e7",
+    "geometry": "2172466785d181ba35fc3e240fde390574be5970566574f5142ceacbd2b31eef"
+  },
+  "bundleSha256": "87b9dc49d7a401bdd843f04d65327d52f746248729eb28fc0634bd527daa244c"
+}

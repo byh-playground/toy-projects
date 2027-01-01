@@ -1,0 +1,2 @@
+shared/gamekit.js text eol=lf linguist-generated=true
+twist-paint/three.min.js text eol=lf -diff linguist-vendored=true
