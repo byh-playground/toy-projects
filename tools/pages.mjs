@@ -33,6 +33,21 @@ for (const { name } of toys) {
         );
         html = html.replace('<script src="host.js">', '<script src="worker-source.js"></script><script src="host.js">');
     }
+    const modules = [];
+    if (name === 'skybound') {
+        await mkdir(join(dir, 'textures'), {recursive:true});
+        for(const path of await readdir(join(name,'textures')))
+            await copyFile(join(name,'textures',path),join(dir,'textures',path));
+        html = html.replace('../node_modules/three/build/three.module.js', './three.module.js');
+        for (const path of await readdir(name)) {
+            if (path.endsWith('.js')) modules.push(path);
+        }
+        modules.push('three.module.js', 'three.core.js');
+        for (const path of modules) {
+            const source = path.startsWith('three.') ? 'node_modules/three/build' : name;
+            await copyFile(join(source, path), join(dir, path));
+        }
+    }
     const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
     for (const path of scripts)
         if (path !== 'worker-source.js') await copyFile(join(name, path), join(dir, path.split('/').pop()));
@@ -46,5 +61,6 @@ for (const { name } of toys) {
     await writeFile(config, JSON.stringify({ classic: true }));
     run(build, 'stage', dir, config);
     for (const path of scripts) await unlink(join(dir, path.split('/').pop()));
+    for (const path of modules) await unlink(join(dir, path));
     run(build, 'verify', dir, config);
 }
