@@ -18,11 +18,12 @@ import { createTouchControls } from './touch.js';
 import { Delivery } from './delivery.js';
 import { Sfx } from './sound.js';
 import { cargoById, CARGO, preloadCargoModels, cargoModelsLoaded } from './cargo.js';
+import { preloadGiantModels, giantModelsLoaded } from './threats.js';
 
 import { loadGround } from './surface.js';
 import { createSky, air } from './atmosphere.js';
 async function boot() {
-  const cargoModels = preloadCargoModels();
+  const cargoModels = Promise.all([preloadCargoModels(), preloadGiantModels()]);
   const groundMaterial = await loadGround();
   const scene = new T.Scene(),
     V = T.Vector3;
@@ -503,6 +504,7 @@ async function boot() {
     renderer,
     cargoList: CARGO.map((c) => c.id),
     cargoModelsLoaded: cargoModelsLoaded(),
+    giantModelsLoaded: giantModelsLoaded(),
     capture() {
       finish.render(f.p, showTime);
       return canvas.toDataURL('image/png');

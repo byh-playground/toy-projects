@@ -14,8 +14,11 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // ---- 사람 캐릭터 ----
 // 주민·도둑은 유저(body.js)와 같은 래그돌 솔버(createBody)를 쓴다:
 // 색·모자·복면·자루만 다르고 죽으면 힘없이 쓰러진다(failed).
-// 대공 조준수(threats.js)는 같은 문법의 타원 몸통·둥근 머리·먹눈·
-// 붉은 스카프 밴드 makePerson을 쓴다. 도형 조합 사람 금지.
+// 대공 조준수(threats.js)는 같은 문법의 makePerson을 쓴다. 도형 조합 사람 금지.
+// 공통 문법(블룸 태권도 실측): 피부 0xffbb84 계열, 머리 r0.192·세로 0.92,
+// 흰자 r0.083 중심 앞 0.177·옆 0.081로 튀어나오고 동공 r0.023, 납작한 귀,
+// 네이비 라테 머리캡+밴드. 상의·바지·신발은 색 분리(맨다리/흰 다리 금지),
+// 팔다리는 테이퍼 스팬으로 실루엣을 만든다.
 const personOvalGeo = new T.SphereGeometry(1, 18, 12);
 function personOval(parent, material, x, y, z, rx, ry, rz) {
   const mesh = new T.Mesh(personOvalGeo, material);
@@ -36,7 +39,30 @@ function personSpan(parent, material, a, b, width) {
   parent.add(mesh);
   return mesh;
 }
-function makePerson({ clothes, skin = 0xfff5da, hat = null, mask = false, scale = 1, belly = 0, sack = false }) {
+// 굵은 쪽(w0)→얇은 쪽(w1) 테이퍼 스팬 (body.js tapered와 같은 문법)
+function personTaper(parent, material, a, b, w0, w1) {
+  personSpan(parent, material, a, a.clone().lerp(b, 0.58), w0);
+  personSpan(parent, material, a.clone().lerp(b, 0.42), b, w1);
+}
+const shadeHex = (color, f) => new T.Color(color).multiplyScalar(f).getHex();
+const derivePantsHex = (clothes) => {
+  const c = new T.Color(clothes);
+  const hsl = {};
+  c.getHSL(hsl);
+  return c.setHSL(hsl.h, Math.min(0.55, hsl.s * 0.72), Math.min(0.3, hsl.l * 0.52)).getHex();
+};
+function makePerson({
+  clothes,
+  skin = 0xffbb84,
+  pants = null,
+  shoes = 0x4a3626,
+  accent = 0xf31a21,
+  hat = null,
+  mask = false,
+  scale = 1,
+  belly = 0,
+  sack = false,
+}) {
   const g = new T.Group();
   const mats = [];
   const m = (color, opts = {}) => {
@@ -44,58 +70,69 @@ function makePerson({ clothes, skin = 0xfff5da, hat = null, mask = false, scale 
     mats.push(material);
     return material;
   };
-  const ivory = m(skin);
+  const skinMat = m(skin);
   const cloth = m(clothes);
-  const dark = m(new T.Color(clothes).multiplyScalar(0.62).getHex());
-  const red = m(0xf31a21);
-  const ink = m(0x171729, { roughness: 0.5 });
+  const clothDark = m(shadeHex(clothes, 0.78));
+  const pantsMat = m(pants ?? derivePantsHex(clothes));
+  const shoeMat = m(shoes);
+  const shoeToeMat = m(shadeHex(shoes, 1.35));
+  const sockMat = m(0xfff5da);
+  const accentMat = m(accent);
+  const ink = m(0x11182e, { roughness: 0.5 });
   const hipY = 0.92;
   const chestY = 1.4;
   const shoulderX = 0.24 + belly * 0.09;
-  // 다리: 엉덩이 피벗 → 무릎 볼 → 발가락 스팬 (유저 다리와 같은 비율)
+  // 다리: 바지색 테이퍼 허벅지 → 무릎 → 바지 정강이 → 양말 → 신발+밑창
   const legs = [-1, 1].map((s) => {
     const pivot = new T.Group();
     pivot.position.set(s * 0.11, hipY, 0);
     g.add(pivot);
     const knee = new V(s * 0.015, -0.42, 0.02);
-    personSpan(pivot, ivory, new V(0, 0, 0), knee, 0.114);
-    personOval(pivot, ivory, knee.x, knee.y, knee.z, 0.091, 0.091, 0.091);
+    personTaper(pivot, pantsMat, new V(0, 0, 0), knee, 0.118, 0.098);
+    personOval(pivot, pantsMat, knee.x, knee.y, knee.z, 0.09, 0.09, 0.09);
     const shin = new T.Group();
     shin.position.copy(knee);
     shin.rotation.x = 0.1;
     pivot.add(shin);
-    const ankle = new V(0, -0.4, -0.02);
-    personSpan(shin, ivory, new V(0, 0, 0), ankle, 0.093);
-    personSpan(shin, ivory, ankle, new V(0, -0.07, 0.15), 0.079);
+    const ankle = new V(0, -0.39, -0.02);
+    personTaper(shin, pantsMat, new V(0, 0, 0), ankle, 0.086, 0.064);
+    personSpan(shin, sockMat, ankle.clone().setY(-0.32), ankle, 0.058);
+    const toe = new V(0, -0.425, 0.105);
+    personSpan(shin, shoeMat, ankle, toe, 0.07);
+    personOval(shin, shoeToeMat, toe.x, toe.y, toe.z, 0.066, 0.058, 0.066);
+    personSpan(shin, accentMat, ankle.clone().add(new V(0, -0.04, 0)), toe.clone().add(new V(0, -0.04, 0)), 0.034);
     pivot.userData.shin = shin;
     return pivot;
   });
-  // 몸통: 골반 타원 → 가슴 스팬 → 가슴 타원 → 붉은 스카프 밴드+매듭
-  personSpan(g, cloth, new V(0, hipY, 0), new V(0, chestY, 0.02), 0.2 + belly * 0.075);
-  personOval(g, dark, 0, hipY, 0, 0.175 + belly * 0.07, 0.23, 0.175 + belly * 0.07);
-  personOval(g, cloth, 0, chestY, 0.02, 0.2 + belly * 0.08, 0.28, 0.19 + belly * 0.07);
-  if (belly) personOval(g, cloth, 0, 1.12, 0.1, 0.3, 0.3, 0.27);
-  personOval(g, red, 0, chestY + 0.13, 0.03, 0.235 + belly * 0.05, 0.105, 0.225 + belly * 0.05);
-  personOval(g, red, 0.1, chestY + 0.1, 0.2, 0.1, 0.095, 0.1);
+  // 몸통: 골반(바지) → 잘록한 허리 → 어깨, 벨트·칼라로 경계 분리, 목은 피부
+  const waistY = hipY + (chestY - hipY) * 0.42;
+  personTaper(g, cloth, new V(0, hipY + 0.04, 0), new V(0, waistY, 0.01), 0.188 + belly * 0.05, 0.163 + belly * 0.05);
+  personTaper(g, cloth, new V(0, waistY, 0.01), new V(0, chestY, 0.02), 0.163 + belly * 0.05, 0.192 + belly * 0.05);
+  personOval(g, pantsMat, 0, hipY + 0.01, 0, 0.205 + belly * 0.05, 0.158, 0.158 + belly * 0.04);
+  personOval(g, cloth, 0, chestY, 0.02, 0.238 + belly * 0.05, 0.148, 0.148 + belly * 0.04);
+  if (belly) personOval(g, cloth, 0, waistY, 0.1, 0.2, 0.2, 0.165);
+  personOval(g, accentMat, 0, hipY + 0.15, 0.005, 0.188 + belly * 0.05, 0.034, 0.188 + belly * 0.05);
+  personSpan(g, skinMat, new V(0, chestY + 0.1, 0.025), new V(0, chestY + 0.24, 0.03), 0.074);
+  personOval(g, accentMat, 0, chestY + 0.155, 0.025, 0.148, 0.042, 0.148);
   if (sack) {
     personOval(g, m(0xa9834f, { roughness: 0.95 }), 0, 1.14, -0.34, 0.29, 0.34, 0.25);
     personOval(g, m(0x96754a, { roughness: 0.95 }), 0, 1.47, -0.36, 0.13, 0.13, 0.12);
   }
-  // 팔: 어깨 피벗 → 팔꿈치 볼 → 손 타원
+  // 팔: 반소매 윗팔(상의+커프) → 피부 아래팔 → 손
   const arms = [-1, 1].map((s) => {
     const pivot = new T.Group();
     pivot.position.set(s * shoulderX, chestY + 0.06, 0.01);
     g.add(pivot);
     const elbow = new V(s * 0.04, -0.31, 0.02);
-    personSpan(pivot, cloth, new V(0, 0, 0), elbow, 0.095);
-    personOval(pivot, ivory, elbow.x, elbow.y, elbow.z, 0.08, 0.08, 0.08);
+    personTaper(pivot, cloth, new V(0, 0, 0), elbow, 0.094, 0.08);
+    personOval(pivot, clothDark, elbow.x, elbow.y, elbow.z, 0.079, 0.079, 0.079);
     const fore = new T.Group();
     fore.position.copy(elbow);
     fore.rotation.x = -0.32;
     pivot.add(fore);
     const handPos = new V(s * 0.02, -0.29, 0.03);
-    personSpan(fore, ivory, new V(0, 0, 0), handPos, 0.082);
-    personOval(fore, ivory, handPos.x, handPos.y, handPos.z, 0.08, 0.09, 0.08);
+    personTaper(fore, skinMat, new V(0, 0, 0), handPos, 0.068, 0.056);
+    personOval(fore, skinMat, handPos.x, handPos.y, handPos.z, 0.072, 0.082, 0.072);
     const hand = new T.Group();
     hand.position.copy(handPos);
     fore.add(hand);
@@ -103,43 +140,60 @@ function makePerson({ clothes, skin = 0xfff5da, hat = null, mask = false, scale 
     pivot.userData.hand = hand;
     return pivot;
   });
-  // 머리: 블룸 태권도 문법 — 세로 0.92 둥근 머리, 납작한 귀,
-  // 표면 밖으로 튀어나온 큰 흰자 + 먹 동공, 네이비 머리캡 + 밴드
+  // 머리: 태권도 실측 r0.192·세로 0.92, 납작한 귀, 튀어나온 흰자+동공+하이라이트
   const head = new T.Group();
   head.position.set(0, 1.67, 0.03);
   g.add(head);
-  personOval(head, ivory, 0, 0, 0, 0.21, 0.193, 0.21);
-  for (const s of [-1, 1]) personOval(head, ivory, s * 0.198, -0.03, -0.03, 0.035, 0.052, 0.049);
+  personOval(head, skinMat, 0, 0, 0, 0.192, 0.177, 0.192);
+  for (const s of [-1, 1]) personOval(head, skinMat, s * 0.182, -0.018, -0.012, 0.028, 0.049, 0.041);
+  if (!mask) {
+    // 코·볼·입 (body.js와 같은 최소 표정)
+    personOval(head, m(shadeHex(skin, 0.88)), 0, -0.048, 0.182, 0.023, 0.019, 0.021);
+    for (const s of [-1, 1]) personOval(head, m(0xef8f6f), s * 0.118, -0.062, 0.148, 0.034, 0.021, 0.02);
+    personSpan(head, ink, new V(-0.03, -0.089, 0.172), new V(0, -0.102, 0.176), 0.0085);
+    personSpan(head, ink, new V(0, -0.102, 0.176), new V(0.03, -0.089, 0.172), 0.0085);
+  }
   const drawEyes = () => {
     for (const s of [-1, 1]) {
-      personOval(head, m(0xfffaf1), s * 0.082, 0.008, 0.168, 0.083, 0.088, 0.083);
-      personOval(head, ink, s * 0.082, 0.008, 0.233, 0.024, 0.026, 0.024);
+      personOval(head, m(0xfffaf1), s * 0.081, 0.01, 0.177, 0.083, 0.088, 0.083);
+      personOval(head, ink, s * 0.081, 0.01, 0.242, 0.023, 0.025, 0.023);
+      personOval(head, m(0xfffaf1), s * 0.081 - 0.008 * s, 0.019, 0.261, 0.007, 0.007, 0.005);
     }
   };
+  // 모자·머리는 머리(r0.192)에 붙는 크기만 쓴다. 머리보다 넓은 버섯형 금지.
   if (mask) {
-    // 복면: 눈을 가로지르는 어두운 타원 밴드 + 후드 타원, 눈은 위로 튀어나온다
-    personOval(head, m(0x2e2e3a, { roughness: 0.92 }), 0, 0.1, -0.06, 0.24, 0.21, 0.235);
-    personOval(head, ink, 0, 0.03, 0.1, 0.235, 0.085, 0.17);
+    // 복면: 두건 캡 + 코·입을 가리는 하관 천, 눈은 그 위로 튀어나온다
+    personOval(head, m(0x2e2e3a, { roughness: 0.92 }), 0, 0.075, -0.035, 0.205, 0.135, 0.205);
+    personOval(head, m(0x23232e, { roughness: 0.92 }), 0, -0.078, 0.098, 0.152, 0.102, 0.098);
+    personOval(head, m(0x23232e), 0.09, 0.02, -0.19, 0.055, 0.055, 0.055);
     drawEyes();
-    personOval(head, m(0x2e2e3a), 0.15, 0.32, -0.1, 0.09, 0.09, 0.09);
   } else {
     drawEyes();
     if (hat === 'straw') {
-      personOval(head, m(0xe3c878, { roughness: 0.95 }), 0, 0.16, 0, 0.43, 0.04, 0.43);
-      personOval(head, m(0xd9b95c, { roughness: 0.95 }), 0, 0.22, 0, 0.23, 0.15, 0.23);
+      personOval(head, m(0xe3c878, { roughness: 0.95 }), 0, 0.125, 0, 0.365, 0.026, 0.365);
+      personOval(head, m(0xd9b95c, { roughness: 0.95 }), 0, 0.165, 0, 0.198, 0.085, 0.198);
+      personOval(head, m(0xe3c878, { roughness: 0.95 }), 0, 0.228, 0, 0.152, 0.062, 0.152);
+      personOval(head, accentMat, 0, 0.138, 0, 0.204, 0.022, 0.204);
     } else if (hat === 'scarf') {
-      personOval(head, cloth, 0, 0.09, -0.05, 0.24, 0.2, 0.24);
-      personSpan(head, cloth, new V(0.18, -0.02, -0.16), new V(0.26, -0.34, -0.24), 0.075);
+      personOval(head, accentMat, 0, 0.075, -0.03, 0.203, 0.13, 0.203);
+      personOval(head, m(shadeHex(accent, 0.82)), 0.175, 0.01, -0.07, 0.058, 0.058, 0.058);
+      personTaper(head, accentMat, new V(0.175, 0.01, -0.07), new V(0.21, -0.24, -0.13), 0.052, 0.034);
     } else if (hat === 'hair') {
-      personOval(head, m(0x4a3220, { roughness: 0.92 }), 0, 0.1, -0.06, 0.24, 0.2, 0.24);
-      personOval(head, m(0x4a3220), 0, 0.3, -0.14, 0.1, 0.1, 0.1);
+      personOval(head, m(0x4a3220, { roughness: 0.92 }), 0, 0.08, -0.035, 0.2, 0.125, 0.2);
+      personOval(head, m(0x3d2919, { roughness: 0.92 }), 0, 0.185, -0.125, 0.084, 0.08, 0.084);
+      for (const s of [-1, 1])
+        personTaper(head, m(0x4a3220, { roughness: 0.92 }), new V(s * 0.172, 0.03, -0.01), new V(s * 0.185, -0.15, -0.03), 0.046, 0.032);
     } else if (hat === 'cap') {
-      personOval(head, m(0x3c4a3a, { roughness: 0.9 }), 0, 0.1, -0.04, 0.24, 0.19, 0.24);
-      personOval(head, m(0x33402f), 0, 0.1, 0.28, 0.19, 0.035, 0.2);
+      personOval(head, m(0x3c4a3a, { roughness: 0.9 }), 0, 0.085, -0.02, 0.203, 0.115, 0.203);
+      personOval(head, m(0x33402f, { roughness: 0.9 }), 0, 0.058, 0.205, 0.142, 0.023, 0.148);
+      personOval(head, m(0x2c382a), 0, 0.192, -0.02, 0.038, 0.03, 0.038);
     } else {
-      personOval(head, m(0x192039), 0, 0.085, -0.014, 0.216, 0.145, 0.216);
-      personOval(head, m(0x192039), 0, 0.17, -0.014, 0.165, 0.09, 0.165);
-      personOval(head, red, 0, 0.088, -0.014, 0.224, 0.032, 0.224);
+      // 네이비 라테 머리캡(아래 넓고 위로 좁아짐) + 액센트 팀 밴드
+      const hairMat = m(0x192039, { roughness: 0.9 });
+      personOval(head, hairMat, 0, 0.092, -0.024, 0.198, 0.108, 0.198);
+      personOval(head, hairMat, 0, 0.148, -0.036, 0.168, 0.082, 0.168);
+      personOval(head, hairMat, 0, 0.188, -0.046, 0.128, 0.056, 0.128);
+      personOval(head, accentMat, 0, 0.068, -0.02, 0.204, 0.024, 0.204);
     }
   }
   g.scale.setScalar(scale);
@@ -209,7 +263,9 @@ const THIEF_TYPES = {
   thrower: { hp: 24, speed: 5.1, damage: 5, range: 15, windup: 0.5, recover: 1.7, knock: 4, scale: 0.94, clothes: 0x44523c },
 };
 const VILLAGER_CLOTHES = [0x2e8f86, 0xe2704e, 0xe3b13c, 0x8a7fd6, 0x5da653, 0x4e7fd6, 0xd65a8a];
-const SKINS = [0xfff5da, 0xfbeed2, 0xf6e3c2, 0xfff9e8];
+const VILLAGER_PANTS = [0x2f3a5e, 0x5b4632, 0x33523f, 0x4a3550, 0x6b3a2e, 0x2e4a5e, 0x54442a];
+// 태권도 피부 0xffbb84를 중심으로 한 변주. 흰색 계열은 유령처럼 보여 금지.
+const SKINS = [0xffbb84, 0xf2a56f, 0xffc79a, 0xe08a52, 0xc97e4f, 0x9c5f3a];
 
 export class Combat {
   constructor(scene, journey, sfx) {
@@ -337,6 +393,7 @@ export class Combat {
       const clerk = i === 0 && !!post;
       const body = createBody(this.scene, {
         suit: clerk ? 0x397e81 : VILLAGER_CLOTHES[i % VILLAGER_CLOTHES.length],
+        pants: clerk ? 0x2c3e50 : VILLAGER_PANTS[i % VILLAGER_PANTS.length],
         accent: clerk ? 0xc14a36 : VILLAGER_CLOTHES[(i + 3) % VILLAGER_CLOTHES.length],
         skin: SKINS[i % SKINS.length],
         hat: clerk ? 'cap' : i % 3 === 0 ? 'straw' : i % 3 === 1 ? 'scarf' : 'hair',
@@ -401,8 +458,10 @@ export class Combat {
       const def = THIEF_TYPES[kind];
       const body = createBody(this.scene, {
         suit: def.clothes,
-        accent: 0x23232e,
-        skin: SKINS[i % SKINS.length],
+        pants: kind === 'brute' ? 0x3a2a22 : kind === 'thrower' ? 0x2c3626 : 0x22242e,
+        shoes: 0x2a2018,
+        accent: 0x8a2f2a,
+        skin: SKINS[(i + 2) % SKINS.length],
         mask: kind !== 'thrower',
         hat: kind === 'thrower' ? 'cap' : null,
         scarf: false,

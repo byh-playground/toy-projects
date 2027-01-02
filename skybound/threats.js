@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { floorAt, wallAt, waterAt, solidAtPoint, reserved } from './regions.js';
 
 // 대공 견제(PRD 7장)와 거인 보스(PRD 8장).
@@ -263,11 +264,17 @@ function lathe(profile, material, segments = 24) {
   mesh.castShadow = true;
   return mesh;
 }
-// 단위 팔다리 세그먼트: 원점(관절)에서 -Y로 길이 1, 반경 1 프로파일(근육 볼륨).
+// 단위 팔다리 세그먼트: 근육 볼륨 프로파일 라테(y -1..1, 반경 최대 1).
+// 관절 쪽이 굵고 끝으로 갈수록 가늘어져 실루엣이 읽힌다.
 let segmentGeo = null;
 function segmentMesh(material) {
-  // 유저 팔다리와 같은 타원 스팬: 단위 구를 두 관절 사이에 늘인다.
-  if (!segmentGeo) segmentGeo = new T.SphereGeometry(1, 20, 14);
+  if (!segmentGeo) {
+    const profile = [
+      [0.001, -1], [0.52, -0.97], [0.78, -0.82], [0.94, -0.45], [1.0, 0.05],
+      [0.96, 0.45], [0.82, 0.78], [0.58, 0.95], [0.001, 1],
+    ].map(([r, y]) => new T.Vector2(r, y));
+    segmentGeo = new T.LatheGeometry(profile, 22);
+  }
   const mesh = new T.Mesh(segmentGeo, material);
   mesh.castShadow = true;
   return mesh;
@@ -895,6 +902,60 @@ function buildGiantFoot(mats) {
   giantOval(g, mats.ivory, 0, -0.3, -0.78, 0.72, 0.66, 0.72); // 뒤꿈치
   return g;
 }
+// 거인 파츠 본 모델은 Blender GLB(skybound/models/giant-*.glb, 원본
+// tools/blender/giant_models.py). 위 절차 빌더는 GLB 로드 실패 시 폴백.
+const giantTemplates = new Map();
+export function giantModelsLoaded() {
+  return giantTemplates.size;
+}
+export async function preloadGiantModels() {
+  if (typeof document === 'undefined') return 0;
+  const loader = new GLTFLoader();
+  const ids = ['giant-torso', 'giant-head', 'giant-hand-l', 'giant-hand-r', 'giant-foot'];
+  await Promise.allSettled(
+    ids.map(async (id) => {
+      const gltf = await loader.loadAsync('models/' + id + '.glb');
+      gltf.scene.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      giantTemplates.set(id, gltf.scene);
+    }),
+  );
+  if (giantTemplates.size < ids.length)
+    console.warn('거인 GLB 일부 로드 실패, 절차 메시 폴백:', ids.length - giantTemplates.size);
+  return giantTemplates.size;
+}
+function giantPart(id, fallback) {
+  const template = giantTemplates.get(id);
+  if (!template) return fallback();
+  const part = template.clone(true);
+  part.traverse((o) => {
+    if (o.isMesh) o.material = o.material.clone();
+  });
+  return part;
+}
+// GLB/폴백 공통: 머리에서 눈·턱 노드를 찾아 표정 애니메이션 기준값을 잡는다.
+function bindGiantFace(head) {
+  const eyes = [];
+  for (const [tag, side] of [['L', -1], ['R', 1]]) {
+    const white = head.getObjectByName('eyeWhite' + tag);
+    const pupil = head.getObjectByName('pupil' + tag);
+    if (white && pupil)
+      eyes.push({
+        white, pupil, side,
+        whiteScale: white.scale.clone(), whitePos: white.position.clone(),
+        pupilScale: pupil.scale.clone(), pupilPos: pupil.position.clone(),
+      });
+  }
+  if (eyes.length) head.userData.eyes = eyes;
+  const jaw = head.getObjectByName('jaw');
+  if (jaw) head.userData.jaw = jaw;
+  return head;
+}
+
 function buildFoodItem(mats, kind) {
   const g = new T.Group();
   if (kind === 'pumpkin') {
@@ -1478,8 +1539,8 @@ export class Threats {
       new V(whSpot.x + Math.sin(outAngle) * 46, 0, whSpot.z + Math.cos(outAngle) * 46);
     root.y = floorAt(root.x, root.z);
     const group = new T.Group();
-    const torso = buildGiantTorso(mats);
-    const head = buildGiantHead(mats);
+    const torso = giantPart('giant-torso', () => buildGiantTorso(mats));
+    const head = bindGiantFace(giantPart('giant-head', () => buildGiantHead(mats)));
     const seg = (mat) => {
       const mesh = segmentMesh(mat);
       group.add(mesh);
@@ -1493,14 +1554,16 @@ export class Threats {
     const parts = {
       torso, head,
       upperArmL: seg(mats.cloth), upperArmR: seg(mats.cloth),
-      foreArmL: seg(mats.ivory), foreArmR: seg(mats.ivory),
+      foreArmL: seg(mats.skin), foreArmR: seg(mats.skin),
       thighL: seg(mats.trousers), thighR: seg(mats.trousers),
-      shinL: seg(mats.ivory), shinR: seg(mats.ivory),
-      elbowL: ballAt(mats.ivory, 0.98), elbowR: ballAt(mats.ivory, 0.98),
-      kneeL: ballAt(mats.trousers, 1.28), kneeR: ballAt(mats.trousers, 1.28),
-      shoulderL: ballAt(mats.cloth, 1.42), shoulderR: ballAt(mats.cloth, 1.42),
-      handL: buildGiantHand(mats, -1), handR: buildGiantHand(mats, 1),
-      footL: buildGiantFoot(mats), footR: buildGiantFoot(mats),
+      shinL: seg(mats.skin), shinR: seg(mats.skin),
+      elbowL: ballAt(mats.skin, 0.82), elbowR: ballAt(mats.skin, 0.82),
+      kneeL: ballAt(mats.trousers, 1.05), kneeR: ballAt(mats.trousers, 1.05),
+      shoulderL: ballAt(mats.cloth, 1.30), shoulderR: ballAt(mats.cloth, 1.30),
+      handL: giantPart('giant-hand-l', () => buildGiantHand(mats, -1)),
+      handR: giantPart('giant-hand-r', () => buildGiantHand(mats, 1)),
+      footL: giantPart('giant-foot', () => buildGiantFoot(mats)),
+      footR: giantPart('giant-foot', () => buildGiantFoot(mats)),
     };
     group.add(torso, head, parts.handL, parts.handR, parts.footL, parts.footR);
     this.scene.add(group);
@@ -1584,6 +1647,15 @@ export class Threats {
     boss.aggroT = Math.max(0, boss.aggroT - dt);
     for (const mat of [boss.mats.skin, boss.mats.ivory, boss.mats.cloth, boss.mats.trousers])
       mat.emissive?.setRGB(boss.flash * 0.85, boss.flash * 0.22, boss.flash * 0.14);
+    if (!boss.flashMats) {
+      boss.flashMats = [];
+      boss.group.traverse((o) => {
+        if (o.isMesh && o.material?.emissive && !boss.flashMats.includes(o.material))
+          boss.flashMats.push(o.material);
+      });
+    }
+    for (const mat of boss.flashMats)
+      mat.emissive.setRGB(boss.flash * 0.85, boss.flash * 0.22, boss.flash * 0.14);
     const playerCenter = f.p.clone();
     playerCenter.y += 1.05;
     const toPlayer = playerCenter.clone().sub(boss.root);
@@ -2006,11 +2078,14 @@ export class Threats {
       const pop = boss.flash > 0.45 && e.side === 1 ? (boss.flash - 0.45) / 0.55 : 0;
       const squeeze = boss.state === 'fall' ? 0.85 : boss.flash * (pop ? 0.25 : 1);
       const w = 1 + 0.42 * pop - 0.1 * squeeze;
-      e.white.scale.set(0.64 * w, 0.68 * w * (1 - 0.55 * squeeze), 0.64 * w);
-      e.white.position.z = 1.3 + 0.23 * pop;
+      const ws = e.whiteScale || new V(0.64, 0.68, 0.64);
+      const wp = e.whitePos || new V(e.side * 0.63, 0.1, 1.3);
+      const ps = e.pupilScale || new V(0.185, 0.2, 0.185);
+      e.white.scale.set(ws.x * w, ws.y * w * (1 - 0.55 * squeeze), ws.z * w);
+      e.white.position.set(wp.x, wp.y, wp.z + 0.23 * pop);
       const pr = 1 - 0.35 * pop - 0.3 * squeeze;
-      e.pupil.scale.set(0.185 * pr, 0.2 * pr * (1 - 0.44 * squeeze), 0.185 * pr);
-      e.pupil.position.z = e.white.position.z + 0.52 * w;
+      e.pupil.scale.set(ps.x * pr, ps.y * pr * (1 - 0.44 * squeeze), ps.z * pr);
+      e.pupil.position.set(wp.x, wp.y, e.white.position.z + 0.52 * w);
     }
     const shoulderL = J.chest.p.clone().addScaledVector(spine, 0.75).addScaledVector(right, -2.55);
     const shoulderR = J.chest.p.clone().addScaledVector(spine, 0.75).addScaledVector(right, 2.55);

@@ -1,0 +1,64 @@
+<!doctype html><meta charset="utf-8"><title>giant preview</title>
+<style>body{margin:0;background:#bcd7e8}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<script type="module">
+import * as T from 'three';
+import { GLTFLoader } from '../skybound/vendor/GLTFLoader.js';
+const renderer = new T.WebGLRenderer({antialias:true});
+renderer.setSize(1280,800); renderer.shadowMap.enabled=true;
+document.body.append(renderer.domElement);
+const scene = new T.Scene(); scene.background = new T.Color(0xbcd7e8);
+scene.fog = new T.Fog(0xbcd7e8, 60, 160);
+const camera = new T.PerspectiveCamera(42, 1280/800, 0.1, 500);
+const sun = new T.DirectionalLight(0xffebca, 2.6); sun.position.set(-18,26,-14);
+sun.castShadow=true; sun.shadow.camera.left=-16; sun.shadow.camera.right=16;
+sun.shadow.camera.top=20; sun.shadow.camera.bottom=-4; sun.shadow.mapSize.set(2048,2048);
+scene.add(sun, new T.HemisphereLight(0xfffaff, 0x8a9a7a, 1.5));
+const ground = new T.Mesh(new T.CircleGeometry(70,48), new T.MeshStandardMaterial({color:0x7fae56, roughness:1}));
+ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+const loader = new GLTFLoader();
+async function part(id){ const g=await loader.loadAsync('../skybound/models/'+id+'.glb');
+  g.scene.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}}); return g.scene; }
+const [torso,head,handL,handR,footL,footR] = await Promise.all(
+  ['giant-torso','giant-head','giant-hand-l','giant-hand-r','giant-foot','giant-foot'].map(part));
+const G = new T.Group(); scene.add(G);
+torso.position.set(0,5.9,0); torso.rotation.x=0.10; G.add(torso);
+head.position.set(0,12.35,0.75); head.rotation.x=0.16; G.add(head);
+const jaw=head.getObjectByName('jaw'); if(jaw) jaw.rotation.x=0.10;
+// tapered limb segments (same profile as threats.js)
+const profile=[[0.001,-1],[0.52,-0.97],[0.78,-0.82],[0.94,-0.45],[1,0.05],[0.96,0.45],[0.82,0.78],[0.58,0.95],[0.001,1]]
+  .map(([r,y])=>new T.Vector2(r,y));
+const segGeo=new T.LatheGeometry(profile,22);
+const skin=new T.MeshStandardMaterial({color:0xf2b183,roughness:0.62});
+const cloth=new T.MeshStandardMaterial({color:0x5d7048,roughness:0.94});
+const trous=new T.MeshStandardMaterial({color:0x6b5636,roughness:0.95});
+function seg(a,b,r,mat){ const m=new T.Mesh(segGeo,mat); const A=new T.Vector3(...a),B=new T.Vector3(...b);
+  const d=B.clone().sub(A); m.position.copy(A).addScaledVector(d,0.5);
+  m.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.clone().normalize());
+  m.scale.set(r,d.length()/2+r*0.4,r); m.castShadow=true; G.add(m); }
+function ball(p,r,mat){ const m=new T.Mesh(new T.SphereGeometry(r,22,16),mat);
+  m.position.set(...p); m.castShadow=true; G.add(m); }
+for(const s of [-1,1]){
+  const sh=[s*2.55,9.85,0.35], el=[s*3.85,6.9,0.7], ha=[s*4.15,3.9,1.5];
+  seg(sh,el,1.14,cloth); seg(el,ha,0.94,skin); ball(sh,1.3,cloth); ball(el,0.82,skin);
+  const hand=s<0?handL:handR; hand.position.set(...ha); hand.rotation.set(1.15,0,s*0.25); G.add(hand);
+  const hip=[s*1.65,4.35,0], knee=[s*1.8,2.6,0.55], ft=[s*1.85,0.97,0.1];
+  seg(hip,knee,1.38,trous); seg(knee,ft,0.98,skin); ball(knee,1.05,trous);
+  const foot=s<0?footL:footR; foot.position.set(...ft); G.add(foot);
+}
+// hero scale reference (1.8m)
+const hero=new T.Group();
+const hm=(c)=>new T.MeshStandardMaterial({color:c,roughness:0.83});
+const hb=new T.Mesh(new T.CapsuleGeometry(0.21,0.85,6,14),hm(0xfff5da)); hb.position.y=0.95;
+const hh=new T.Mesh(new T.SphereGeometry(0.192,24,18),hm(0xffbb84)); hh.position.y=1.72; hh.scale.y=0.92;
+hero.add(hb,hh); hero.position.set(5.6,0,3.2); hero.traverse(o=>o.castShadow=true); scene.add(hero);
+const views={
+  full:{cam:[13,8.5,30],look:[0,6.8,0]},
+  face:{cam:[4.5,13.2,11.5],look:[0,12.2,0.7]},
+  side:{cam:[30,8,4],look:[0,6.8,0]},
+};
+window.__view=(name)=>{const v=views[name];camera.position.set(...v.cam);camera.lookAt(...v.look);
+  renderer.render(scene,camera);};
+window.__view('full');
+window.__ready=true;
+</script>
