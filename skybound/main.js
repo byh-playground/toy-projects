@@ -224,6 +224,7 @@ async function boot() {
     }
     if (journey.failed) return;
     f.keys.add(e.code);
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { if (f.startRoll()) { combat.attack = null; sfx.whoosh(0.9); } }
     if (e.code === 'Space') journey.beginCharge();
   });
   addEventListener('keyup', (e) => {
@@ -289,6 +290,11 @@ async function boot() {
     swingEnd() {
       f.release();
     },
+    roll() {
+      if (!playing || flyover || !intro.done || journey.failed) return;
+      sfx.ensure();
+      if (f.startRoll()) { combat.attack = null; sfx.whoosh(0.9); }
+    },
     retry() {
       if (playing && intro.done && !flyover) journey.retry();
     },
@@ -313,7 +319,7 @@ async function boot() {
       heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.12;
       facing.set(Math.sin(heading), 0, -Math.cos(heading));
     }
-    body.step({ ...f, forward: facing, dt, failed: journey.failed, attack: combat.bodyAttack, carrySling: combat.held.sling });
+    body.step({ ...f, forward: facing, dt, failed: journey.failed, attack: combat.bodyAttack, carrySling: combat.held.sling, roll: f.roll });
   }
   function aimCamera(speed, dt) {
     const distance = 6.3 + Math.min(2.4, speed * 0.019) + (combat.threats?.cameraPull || 0);
@@ -493,7 +499,7 @@ async function boot() {
   }
   // 검수·자동화 훅 (배포본 마커: skybound-prd-1)
   window.__skybound = {
-    version: 'skybound-prd-1',
+    version: 'skybound-combat-1',
     journey,
     flight: f,
     combat,

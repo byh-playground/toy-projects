@@ -166,6 +166,7 @@ class Athlete {
     attack = null,
     carrySling = false,
     pose = null, // 'wave' | 'flail' | 'reach' | 'carry'
+    roll = null, // {t, dir} 구르기: 웅크려 지면을 따라 회전
     flash = 0,
   }) {
     const speed = Math.hypot(v.x, v.z);
@@ -232,15 +233,36 @@ class Athlete {
         .addScaledVector(strike, -0.78 - extension * 0.46)
         .addScaledVector(right, -side * (0.37 + 0.42 * extension));
     lean.addScaledVector(this.recoil, 2.5);
+    // 구르기 모션: 한 바퀴 돌려놓는 게 아니라, 손 짚고 웅크려 등→엉덩이→발
+    // 순서로 지면에 닿으며 회전한다. 척추가 회전축(구르는 방향의 수평 수직축)
+    // 둘레로 실제로 돌고, 골반 높이가 낮아졌다 일어선다.
+    let rollAxis = null, rollAngle = 0;
+    if (roll && !failed) {
+      const rt = Math.min(1, Math.max(0, roll.t));
+      const ease = rt * rt * (3 - 2 * rt);
+      rollAngle = ease * Math.PI * 2;
+      rollAxis = new V().crossVectors(up, roll.dir).normalize();
+      const spineDir = up.clone().applyAxisAngle(rollAxis, rollAngle);
+      // 골반: 웅크리며 낮아지고(0.92→0.46), 구르는 방향으로 살짝 앞서간다
+      this.hip.y = p.y + (0.925 - Math.sin(Math.min(1, rt * 1.15) * Math.PI) * 0.46) * this.scale;
+      this.hip.addScaledVector(roll.dir, Math.sin(rt * Math.PI) * 0.18);
+      lean.copy(spineDir);
+    }
     this.chest.goal.copy(lean.normalize()).multiplyScalar(this.chest.length);
     this.head.goal
       .copy(this.chest.goal)
-      .addScaledVector(lean.clone().lerp(up, 0.54).normalize(), this.head.length);
+      .addScaledVector(lean.clone().lerp(up, roll ? 0.12 : 0.54).normalize(), this.head.length);
     for (const leg of this.legs) {
       const s = leg.side;
       const stride = s * Math.sin(this.phase) * run;
       let reach;
-      if (grounded) {
+      if (roll) {
+        // 다리 웅크림: 무릎을 가슴 쪽으로 당기고 발은 엉덩이 아래로 접는다.
+        // 회전과 함께 발이 지면을 차고 나가는 위치로 돌아온다.
+        const tuck = Math.sin(Math.min(1, roll.t * 1.2) * Math.PI);
+        reach = local(s * 0.16, -0.18 - 0.3 * (1 - tuck), 0.42 * tuck - 0.1)
+          .applyAxisAngle(rollAxis, rollAngle * 0.92);
+      } else if (grounded) {
         reach = local(
           s * (0.082 + 0.13 * squat),
           p.y + 0.077 - this.hip.y + 0.31 * Math.max(0, stride),
@@ -267,7 +289,14 @@ class Athlete {
     for (const arm of this.arms) {
       const s = arm.side;
       let reach;
-      if (pose === 'wave') {
+      if (roll) {
+        // 팔: 처음엔 앞 지면을 짚고(손 닿는 게 보임), 중간엔 정강이를 감싸 웅크리고,
+        // 끝엔 지면을 밀며 일어선다.
+        const rt = roll.t;
+        if (rt < 0.22) reach = local(s * 0.3, -0.85 + rt * 1.2, 0.55);
+        else if (rt < 0.78) reach = local(s * 0.34, -0.05, 0.48).applyAxisAngle(rollAxis, rollAngle * 0.9);
+        else reach = local(s * 0.32, -0.7 + (rt - 0.78) * 2.2, 0.3);
+      } else if (pose === 'wave') {
         reach = local(s * 0.42, 0.62 + 0.1 * Math.sin(this.time * 7 + s), 0.12);
       } else if (pose === 'flail') {
         reach = local(s * 0.55, 0.35 + 0.4 * Math.sin(this.time * 11 + s * 2.4), 0.25 * Math.cos(this.time * 9 + s));

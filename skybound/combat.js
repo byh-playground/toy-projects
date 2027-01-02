@@ -258,9 +258,9 @@ function animatePerson(p, dt, speed, { armRaise = 0, flail = 0, hop = 0, lean = 
 }
 
 const THIEF_TYPES = {
-  grunt: { hp: 30, speed: 4.7, damage: 6, range: 1.85, windup: 0.42, recover: 0.62, knock: 6.5, scale: 0.96, clothes: 0x3a3f52 },
-  brute: { hp: 115, speed: 2.75, damage: 12, range: 2.55, windup: 0.72, recover: 0.95, knock: 15, scale: 1.48, clothes: 0x5a3a34 },
-  thrower: { hp: 24, speed: 5.1, damage: 5, range: 15, windup: 0.5, recover: 1.7, knock: 4, scale: 0.94, clothes: 0x44523c },
+  grunt: { hp: 30, speed: 5.4, damage: 6, range: 2.0, windup: 0.34, recover: 0.55, knock: 7, scale: 0.96, clothes: 0x3a3f52, circle: 3.4 },
+  brute: { hp: 115, speed: 3.4, damage: 13, range: 3.1, windup: 0.62, recover: 1.15, knock: 16, scale: 1.48, clothes: 0x5a3a34, circle: 4.6 },
+  thrower: { hp: 24, speed: 5.8, damage: 5, range: 15, windup: 0.42, recover: 1.25, knock: 4, scale: 0.94, clothes: 0x44523c, circle: 13 },
 };
 const VILLAGER_CLOTHES = [0x2e8f86, 0xe2704e, 0xe3b13c, 0x8a7fd6, 0x5da653, 0x4e7fd6, 0xd65a8a];
 const VILLAGER_PANTS = [0x2f3a5e, 0x5b4632, 0x33523f, 0x4a3550, 0x6b3a2e, 0x2e4a5e, 0x54442a];
@@ -491,14 +491,14 @@ export class Combat {
       const bar = new T.Group();
       const bg = new T.Mesh(
         new T.PlaneGeometry(0.95, 0.13),
-        new T.MeshBasicMaterial({ color: 0x1c1c26, transparent: true, opacity: 0.72, depthWrite: false }),
+        new T.MeshBasicMaterial({ color: 0x1c1c26, transparent: true, opacity: 0.82, depthWrite: false, depthTest: false, side: T.DoubleSide }),
       );
       const fg = new T.Mesh(
         new T.PlaneGeometry(0.9, 0.09),
-        new T.MeshBasicMaterial({ color: 0xe84e3c, depthWrite: false }),
+        new T.MeshBasicMaterial({ color: 0xe84e3c, depthWrite: false, depthTest: false, side: T.DoubleSide }),
       );
       fg.position.z = 0.01;
-      bar.add(bg, fg);
+      bg.renderOrder=998; fg.renderOrder=999; bar.add(bg, fg);
       this.scene.add(bar);
       this.thieves.push({
         kind,
@@ -518,6 +518,11 @@ export class Combat {
         bar,
         barFg: fg,
         yaw: 0,
+        village,
+        slot: (i / Math.max(1,kinds.length)) * Math.PI * 2,
+        strafeDir: i % 2 ? 1 : -1,
+        comboLeft: 0,
+        deadTimer: 0,
         seed: Math.random() * 9,
       });
     });
@@ -533,24 +538,43 @@ export class Combat {
   }
   damageThief(thief, damage, dir, knock, cargoId) {
     if (thief.state === 'dead' || thief.state === 'gone') return;
-    thief.hp -= damage;
-    thief.flash = 0.14;
+    // 빈틈(recover)에는 더 아프게: 예고 보고 피한 뒤 반격하는 리듬 보상
+    const vuln = thief.state === 'recover' ? 1.5 : thief.state === 'windup' ? 1.2 : 1;
+    thief.hp -= Math.round(damage * vuln);
+    thief.flash = 0.16;
     const resist = thief.kind === 'brute' ? 0.42 : 1;
-    thief.vel.addScaledVector(dir, knock * resist);
-    thief.vel.y += knock * 0.16 * resist;
     if (thief.hp <= 0) {
-      // 죽으면 래그돌로 쓰러진다. 남은 도둑이 없으면 승리 (update에서 확인)
+      // 처치: 도망이 아니라 마지막 타격에 마을 바깥으로 강하게 날아간다.
+      // 타격 방향 + 마을 중심에서 바깥 방향을 합쳐 "내쫓았다"가 읽히게 한다.
       thief.state = 'dead';
+      thief.deadTimer = 0;
       thief.bar.visible = false;
+      const out = thief.pos.clone().sub(new V(thief.village.x, thief.pos.y, thief.village.z)).setY(0);
+      if (out.lengthSq() < 0.1) out.copy(dir).setY(0);
+      out.normalize();
+      const launch = dir.clone().setY(0).normalize().multiplyScalar(0.65).addScaledVector(out, 0.75).normalize();
+      const power = thief.kind === 'brute' ? 13 : 19;
+      thief.vel.copy(launch.multiplyScalar(power));
+      thief.vel.y = thief.kind === 'brute' ? 8.5 : 11.5;
+      this.hitstop = 0.09;
+      this.shake = Math.max(this.shake, 0.65);
       this.sfx.grunt();
       this.dropSack(thief.pos);
+      this.burst(thief.pos.clone().add(new V(0, 1.2 * thief.def.scale, 0)), [0xffe9a8, 0xffffff, 0xffb03c], 20, 6);
     } else {
-      thief.state = 'stunned';
-      thief.timer = thief.kind === 'brute' ? 0.16 : 0.3;
+      thief.vel.addScaledVector(dir, knock * resist * 1.25);
+      thief.vel.y += knock * 0.2 * resist;
+      // 예고 중 맞으면 공격이 끊긴다 (선공 보상), 덩치는 덜 끊긴다
+      if (thief.state !== 'windup' || thief.kind !== 'brute') {
+        thief.state = 'stunned';
+        thief.timer = thief.kind === 'brute' ? 0.14 : 0.32;
+      }
+      this.hitstop = Math.max(this.hitstop || 0, 0.035);
+      this.shake = Math.max(this.shake, 0.22);
       this.sfx.grunt();
     }
     this.sfx.hit(cargoId);
-    this.burst(thief.pos.clone().add(new V(0, 1.2 * thief.def.scale, 0)), [0xffe9a8, 0xffffff], 7, 3.2);
+    this.burst(thief.pos.clone().add(new V(0, 1.2 * thief.def.scale, 0)), [0xffe9a8, 0xffffff], 9, 4);
   }
   // 주민도 때리면 맞고, 죽으면 래그돌로 쓰러진다 (패널티는 미확정 근사: 없음).
   damageVillager(v, damage, dir, knock, cargoId) {
@@ -598,7 +622,7 @@ export class Combat {
     this.shards.push({ mesh: sack, vel: new V(), spin: new V(), life: 6, rest: true, fade: true });
   }
   hurtPlayer(damage, dir, knock) {
-    if (this.invuln > 0 || this.journey.failed || (this.journey.phase !== 'combat' && this.journey.phase !== 'boss')) return;
+    if (this.invuln > 0 || this.journey.f.rolling || this.journey.failed || (this.journey.phase !== 'combat' && this.journey.phase !== 'boss')) return;
     this.invuln = 0.75;
     const f = this.journey.f;
     f.v.addScaledVector(dir, knock);
@@ -926,6 +950,8 @@ export class Combat {
     to.normalize();
     const nx = actor.pos.x + to.x * step;
     const nz = actor.pos.z + to.z * step;
+    // 지붕 절벽: 걸어서 지붕 높이로 순간이동하지 않는다 (도둑 지붕 어색함의 근본원인)
+    if (floorAt(nx, nz) - actor.pos.y > 1.7) return d;
     if (wallAt(actor.pos.x, actor.pos.z, actor.pos.y) || !wallAt(nx, nz, actor.pos.y)) {
       actor.pos.x = nx;
       actor.pos.z = nz;
@@ -1024,9 +1050,15 @@ export class Combat {
     }
   }
   updateThieves(dt, camera) {
+    // 전투 패턴 이론 적용: 예고(telegraph)→공격→빈틈(recover) 리듬,
+    // 공격 토큰(동시 예고 제한)으로 난전 방지, 거리 유지·서클링으로 간격 싸움,
+    // 예고 중 추적 제한으로 회피 가능하게, 빈틈 반격 보상(damageThief).
     const j = this.journey;
     const f = j.f;
     const village = j.leg.to;
+    if (this.hitstop > 0) { this.hitstop -= dt; dt *= 0.12; }
+    const attackers = this.thieves.filter((t) => t.state === 'windup' || t.state === 'strike').length;
+    const tokenLimit = this.thieves.length >= 4 ? 2 : 1;
     for (const t of this.thieves) {
       if (t.state === 'gone') continue;
       let pose = null;
@@ -1035,117 +1067,147 @@ export class Combat {
       t.cooldown -= dt;
       const toPlayer = f.p.clone().sub(t.pos).setY(0);
       const distPlayer = toPlayer.length();
-      const playerNearVillage = Math.hypot(f.p.x - village.x, f.p.z - village.z) < village.radius + 26;
+      const dirP = distPlayer > 0.01 ? toPlayer.clone().divideScalar(distPlayer) : new V(1, 0, 0);
+      const playerNearVillage = Math.hypot(f.p.x - village.x, f.p.z - village.z) < village.radius + 30;
       this.knockPhysics(t, dt);
+      const facePlayer = () => { t.yaw = Math.atan2(toPlayer.x, toPlayer.z); };
       if (t.state === 'dead') {
-        // 래그돌 시체로 남는다
+        t.deadTimer += dt; // 래그돌로 날아가 쓰러진 채 남는다
       } else if (t.blind > 0) {
         t.blind -= dt;
         const dest = t.pos.clone().add(new V(Math.sin(this.time * 2.3 + t.pos.x), 0, Math.cos(this.time * 1.9 + t.pos.z)).multiplyScalar(6));
-        this.moveActor(t, dt, dest, 2.2);
+        this.moveActor(t, dt, dest, 2.4);
         pose = 'flail';
-        if (t.blind <= 0) t.state = 'chase';
+        if (t.blind <= 0) t.state = 'circle';
       } else if (t.state === 'stunned') {
         t.timer -= dt;
-
-        if (t.timer <= 0) t.state = 'chase';
+        pose = 'flail';
+        if (t.timer <= 0) { t.state = 'circle'; t.cooldown = Math.max(t.cooldown, 0.35); }
       } else if (t.state === 'enter') {
-        // 먼저 주민을 위협하며 마을 안으로 들어온다.
+        // 주민 위협하며 빠르게 진입, 유저가 보이면 간격 싸움으로
         t.timer -= dt;
-        const dest = new V(village.x + Math.sin(t.pos.x) * 5, 0, village.z + Math.cos(t.pos.z) * 5);
-        this.moveActor(t, dt, dest, t.def.speed);
-        pose = t.kind === 'brute' ? 'wave' : null;
-        if (t.timer <= 0) t.state = 'chase';
+        const dest = new V(village.x + Math.cos(t.slot) * 6, 0, village.z + Math.sin(t.slot) * 6);
+        this.moveActor(t, dt, dest, t.def.speed * 1.25);
+        pose = 'wave';
+        if (t.timer <= 0) t.state = 'circle';
       } else if (j.phase === 'combat' && playerNearVillage && !j.failed) {
         if (t.kind === 'thrower') {
           if (t.state === 'windup') {
-            t.timer -= dt;
-            pose = 'reach';
-            t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
+            t.timer -= dt; pose = 'reach'; facePlayer();
             if (t.timer <= 0) {
               this.throwRock(t);
-              t.state = 'chase';
-              t.cooldown = t.def.recover + rand(0, 0.7);
+              if (t.comboLeft > 0) { t.comboLeft--; t.timer = 0.38; }
+              else { t.state = 'recover'; t.timer = t.def.recover; }
             }
+          } else if (t.state === 'recover') {
+            t.timer -= dt; facePlayer();
+            // 빈틈에도 거리는 벌린다 (다가가면 도망이 정체성)
+            if (distPlayer < 10) this.moveActor(t, dt, t.pos.clone().addScaledVector(dirP, -12), t.def.speed);
+            if (t.timer <= 0) { t.state = 'circle'; t.cooldown = rand(0.2, 0.6); }
           } else if (distPlayer < 8.5) {
-            const dest = t.pos.clone().addScaledVector(toPlayer.normalize(), -14);
-            this.moveActor(t, dt, dest, t.def.speed);
-          } else if (distPlayer > 18) {
-            this.moveActor(t, dt, f.p, t.def.speed * 0.85);
+            // 유저 접근 시 옆으로 빠지며 거리 회복 (구석 몰림 방지)
+            const side = new V(-dirP.z, 0, dirP.x).multiplyScalar(t.strafeDir * 6);
+            this.moveActor(t, dt, t.pos.clone().addScaledVector(dirP, -13).add(side), t.def.speed * 1.15);
+            if (Math.random() < dt * 0.4) t.strafeDir *= -1;
+          } else if (distPlayer > 19) {
+            this.moveActor(t, dt, f.p, t.def.speed);
           } else {
-            t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
-            const strafe = new V(-toPlayer.z, 0, toPlayer.x).normalize().multiplyScalar(Math.sin(this.time * 0.9 + t.pos.x) * 5);
-            this.moveActor(t, dt, t.pos.clone().add(strafe), 1.6);
-            if (t.cooldown <= 0 && Math.abs(f.p.y - t.pos.y) < 7) {
-              t.state = 'windup';
-              t.timer = t.def.windup;
+            facePlayer();
+            const strafe = new V(-dirP.z, 0, dirP.x).multiplyScalar(t.strafeDir * 5);
+            this.moveActor(t, dt, t.pos.clone().add(strafe), 2.4);
+            if (Math.random() < dt * 0.5) t.strafeDir *= -1;
+            if (t.cooldown <= 0 && attackers < tokenLimit + 1 && Math.abs(f.p.y - t.pos.y) < 7) {
+              t.state = 'windup'; t.timer = t.def.windup; t.comboLeft = Math.random() < 0.45 ? 1 : 0;
+              this.sfx.grunt();
             }
           }
         } else if (t.state === 'windup') {
+          // 예고: 크게 젖히고, 추적은 느리게만 (옆으로 피하면 빗나간다)
           t.timer -= dt;
-          attackPose = { kind: 'swing', t: 0.12, side: 1, angle: 1.9 };
-          t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
+          const prog = 1 - Math.max(0, t.timer) / t.def.windup;
+          attackPose = { kind: t.kind === 'brute' ? 'slam' : 'swing', t: 0.08 + prog * 0.2, side: t.strafeDir, angle: 2.1 };
+          const want = Math.atan2(toPlayer.x, toPlayer.z);
+          let diff = Math.atan2(Math.sin(want - t.yaw), Math.cos(want - t.yaw));
+          t.yaw += clamp(diff, -dt * (t.kind === 'brute' ? 1.1 : 2.0), dt * (t.kind === 'brute' ? 1.1 : 2.0));
           if (t.timer <= 0) {
-            t.state = 'recover';
-            t.timer = t.def.recover;
-            this.sfx.whoosh(t.kind === 'brute' ? 0.65 : 1.1);
-            if (distPlayer < t.def.range + 0.85 && Math.abs(f.p.y - t.pos.y) < 2.4) {
-              const dir = toPlayer.normalize();
-              dir.y = 0.1;
-              this.hurtPlayer(t.def.damage, dir.normalize(), t.def.knock);
-            }
+            t.state = 'strike';
+            t.timer = t.kind === 'brute' ? 0.22 : 0.16;
+            t.struck = false;
+            // 돌진 방향 고정: 예고 끝 방향으로 파고든다
+            t.lunge = new V(Math.sin(t.yaw), 0, Math.cos(t.yaw));
+            this.sfx.whoosh(t.kind === 'brute' ? 0.55 : 1.25);
+          }
+        } else if (t.state === 'strike') {
+          t.timer -= dt;
+          attackPose = { kind: t.kind === 'brute' ? 'slam' : 'swing', t: 0.72, side: t.strafeDir, angle: -1.4 };
+          const lungeSpeed = t.kind === 'brute' ? 9.5 : 11;
+          this.moveActor(t, dt, t.pos.clone().addScaledVector(t.lunge, 6), lungeSpeed);
+          if (!t.struck && distPlayer < t.def.range + 0.55 && Math.abs(f.p.y - t.pos.y) < 2.6) {
+            t.struck = true;
+            const dir = dirP.clone(); dir.y = 0.12;
+            this.hurtPlayer(t.def.damage, dir.normalize(), t.def.knock);
+          }
+          if (t.timer <= 0) {
+            // 잡도둑은 가끔 2연격, 덩치는 큰 빈틈
+            if (t.kind === 'grunt' && t.comboLeft > 0 && distPlayer < 4.2) {
+              t.comboLeft--; t.state = 'windup'; t.timer = t.def.windup * 0.75; t.strafeDir *= -1;
+            } else { t.state = 'recover'; t.timer = t.def.recover; }
           }
         } else if (t.state === 'recover') {
+          // 빈틈: 느리게 물러나며 숨 고르기. 반격 타이밍.
           t.timer -= dt;
-          attackPose = { kind: 'swing', t: 0.85, side: 1, angle: -1.2 };
-          if (t.timer <= 0) {
-            t.state = 'chase';
-            t.cooldown = rand(0.25, 0.8);
-          }
+          attackPose = { kind: 'swing', t: 0.92, side: t.strafeDir, angle: -0.6 };
+          facePlayer();
+          this.moveActor(t, dt, t.pos.clone().addScaledVector(dirP, -4), 1.5);
+          if (t.timer <= 0) { t.state = 'circle'; t.cooldown = rand(0.15, 0.55); }
         } else {
-          // chase
-          if (distPlayer > t.def.range) {
-            this.moveActor(t, dt, f.p, t.def.speed);
-          } else {
-            t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
-            if (t.cooldown <= 0 && Math.abs(f.p.y - t.pos.y) < 2.4) {
-              t.state = 'windup';
-              t.timer = t.def.windup;
-              if (t.kind === 'brute') this.sfx.grunt();
-            }
+          // circle: 슬롯 각도로 유저를 둘러싸며 간격 유지, 토큰 있을 때만 파고든다
+          const slotAngle = Math.atan2(t.pos.z - f.p.z, t.pos.x - f.p.x) + t.strafeDir * dt * 0.55;
+          const ring = t.def.circle;
+          const dest = new V(f.p.x + Math.cos(slotAngle) * ring, 0, f.p.z + Math.sin(slotAngle) * ring);
+          // 마을 공터 밖으로 너무 끌려가지 않게 중심 쪽으로 당긴다
+          const fromCenter = Math.hypot(dest.x - village.x, dest.z - village.z);
+          if (fromCenter > village.radius + 14) dest.lerp(new V(village.x, 0, village.z), 0.45);
+          const d = this.moveActor(t, dt, dest, t.def.speed * (distPlayer > ring + 3 ? 1.3 : 0.95));
+          facePlayer();
+          if (Math.random() < dt * 0.25) t.strafeDir *= -1;
+          const canAttack = attackers < tokenLimit && t.cooldown <= 0 && distPlayer < ring + 1.6 && Math.abs(f.p.y - t.pos.y) < 2.8;
+          if (canAttack) {
+            t.state = 'windup'; t.timer = t.def.windup;
+            t.comboLeft = t.kind === 'grunt' && Math.random() < 0.5 ? 1 : 0;
+            if (t.kind === 'brute') this.sfx.grunt();
           }
         }
       } else {
-        // 유저가 마을 밖에 있으면 마을을 점거하며 어슬렁거린다.
-        const dest = new V(village.x + Math.sin(this.time * 0.4 + t.pos.x * 0.1) * 7, 0, village.z + Math.cos(this.time * 0.33 + t.pos.z * 0.1) * 7);
-        const d = this.moveActor(t, dt, dest, 1.8);
+        const dest = new V(village.x + Math.cos(t.slot + this.time * 0.12) * 7, 0, village.z + Math.sin(t.slot + this.time * 0.12) * 7);
+        this.moveActor(t, dt, dest, 2.2);
       }
-      // 유저와 겹침 방지
-      if (distPlayer < 0.85 && Math.abs(f.p.y - t.pos.y) < 2) {
-        const push = toPlayer.normalize().multiplyScalar(-(0.85 - distPlayer));
-        t.pos.x += push.x;
-        t.pos.z += push.z;
+      if (t.state !== 'dead' && distPlayer < 0.85 && Math.abs(f.p.y - t.pos.y) < 2) {
+        const push = dirP.clone().multiplyScalar(-(0.85 - distPlayer));
+        t.pos.x += push.x; t.pos.z += push.z;
       }
       const groundY = floorAt(t.pos.x, t.pos.z);
-      if (t.vel.y === 0 && t.state !== 'dead') t.pos.y += (groundY - t.pos.y) * Math.min(1, dt * 16);
+      if (t.vel.y === 0 && t.state !== 'dead' && Math.abs(groundY - t.pos.y) < 2.2) t.pos.y += (groundY - t.pos.y) * Math.min(1, dt * 16);
       this.stepBody(t, dt, { pose, attack: attackPose });
       if (t.club) {
         t.club.position.copy(t.body.hand);
         t.club.rotation.set(0.4, t.yaw, 0.3);
       }
-      // 체력 바
+      // 체력 바: 전투 중 항상, 카메라 정면, 가림 없이 (각도 따라 안 보이던 버그 수정)
       const ratio = clamp(t.hp / t.maxHp, 0, 1);
-      t.bar.visible = t.state !== 'dead' && ratio < 1;
-      t.bar.position.set(t.pos.x, t.pos.y + 2.15 * t.def.scale, t.pos.z);
+      t.bar.visible = t.state !== 'dead' && j.phase === 'combat';
+      const barScale = clamp(distPlayer / 14, 0.8, 2.2);
+      t.bar.scale.setScalar(barScale);
+      t.bar.position.set(t.pos.x, t.pos.y + 2.3 * t.def.scale, t.pos.z);
       t.barFg.scale.x = Math.max(0.001, ratio);
       t.barFg.position.x = -(1 - ratio) * 0.45;
       t.bar.quaternion.copy(camera.quaternion);
     }
-    // 승리 판정
+    // 승리 판정: 마지막 도둑이 날아가는 연출을 본 뒤 배달로
     if (this.raidActive && j.phase === 'combat' && this.thieves.length && this.remaining === 0) {
-      this.raidActive = false;
-      j.winRaid();
-    }
+      this.winTimer = (this.winTimer || 0) + dt;
+      if (this.winTimer > 1.0) { this.winTimer = 0; this.raidActive = false; j.winRaid(); }
+    } else this.winTimer = 0;
   }
   throwRock(t) {
     const f = this.journey.f;

@@ -52,6 +52,7 @@ export function createTouchControls(handlers) {
   bindButton('btnJump', 'jump', handlers.jumpStart, handlers.jumpEnd);
   bindButton('btnAttack', 'attack', handlers.attackStart, handlers.attackEnd, handlers.attackDrag);
   bindButton('btnSwing', 'swing', handlers.swingStart, handlers.swingEnd);
+  bindButton('btnRoll', 'roll', handlers.roll, () => {});
   bindButton('btnRetry', 'retry', handlers.retry, () => {});
 
   // 가상 스틱: 베이스 중심 기준 아날로그 벡터 (위 = 전진)
