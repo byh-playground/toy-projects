@@ -35,7 +35,10 @@ jobs:
       - run: node tools/check-ragdoll.mjs
       - run: node tools/check-water.mjs
       - run: node tools/pages.mjs
-      - run: node tools/check-pages.cjs
+      - run: xvfb-run -a node tools/check-pages.cjs
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
       - uses: actions/upload-pages-artifact@v4
         if: github.event_name != 'pull_request'
         with:
