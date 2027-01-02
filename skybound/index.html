@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>바람결 · Skybound</title>
+<!-- cargo-combat-1: 짐 16종 + 습격 전투 -->
 <style>
 *{box-sizing:border-box}
 body{margin:0;overflow:hidden;background:#79c8ed;color:white;font:600 14px system-ui,sans-serif;user-select:none;text-shadow:0 1px 6px #132f45a8}
@@ -21,6 +22,10 @@ header{left:var(--pad);top:var(--pad);width:clamp(160px,20vw,248px);filter:drop-
 #track i{position:absolute;inset:0}
 #life{background:#ffe094}#reserve{background:linear-gradient(#ff8d70,#fb4e46)}
 .low #reserve{background:#ff322c}.low #hp{color:#ffbda7}
+#cargoInfo{left:var(--pad);top:calc(var(--pad) + 58px);display:flex;gap:7px;align-items:center}
+#cargoInfo span{background:var(--ink);border:1px solid #ffffff38;padding:6px 12px;border-radius:18px;font-size:13px}
+#cargoName{color:var(--gold)}
+#thieves{color:#ffbda7}
 #task{text-align:center;top:var(--pad);left:50%;transform:translateX(-50%);line-height:1.2}
 #task div{display:flex;align-items:center;gap:9px;background:var(--ink);border:1px solid #ffffff45;padding:9px 16px;border-radius:32px;box-shadow:0 3px 14px #10252d22}
 #task svg{width:17px;height:19px;fill:var(--gold)}
@@ -57,7 +62,7 @@ body:after{content:"";position:fixed;inset:0;pointer-events:none;background:line
 #tourName{display:block;font-size:clamp(28px,4vw,52px);letter-spacing:-.05em;line-height:1.25;margin:4px 0}
 #skip{bottom:var(--pad);right:var(--pad);font-size:12px}
 body.tour #skip,body.destination #flyTitle{opacity:1}
-body.tour header,body.tour aside,body.tour #task,body.tour #aim,body.tour #waypoint,body.tour #compass,body.tour footer,body.destination #notice{display:none}
+body.tour header,body.tour #cargoInfo,body.tour aside,body.tour #task,body.tour #aim,body.tour #waypoint,body.tour #compass,body.tour footer,body.destination #notice{display:none}
 body.tour:after{background:linear-gradient(#08192151,transparent 22%,transparent 54%,#091d2b9c)}
 </style>
 <section id="flyTitle"><small>다음 목적지</small><strong id="tourName"></strong><span id="tourInfo"></span></section>
@@ -65,13 +70,14 @@ body.tour:after{background:linear-gradient(#08192151,transparent 22%,transparent
 <header id="health">
 <div id="readout"><span id="heart">♥</span>체력 <span id="hp"></span><span id="maxHP"></span><span id="cost"></span></div>
 <div id="track"><i id="life"></i><i id="reserve"></i></div></header>
+<section id="cargoInfo"><span id="cargoName">짐</span><span id="score">배달 완료 0</span><span id="thieves" hidden></span></section>
 <section id="task"><div><svg viewBox="0 0 18 20"><path d="M2 1h2v1Q7 0 11 2T18 2v10Q15 14 11 12T4 12v7H2Z"/></svg><strong id="place"></strong><span id="distance"></span></div><span id="land" hidden>마을 안에 착지하세요</span></section>
 <aside><b id="speed">0</b>km/h<div id="alt"></div></aside>
 <div id="waypoint"></div><div id="aim"></div>
 <div id="notice" hidden></div>
 <section id="compass"><canvas id="map" aria-label="목적지 지도"></canvas><div id="goalCount"></div></section>
-<section id="brief"><strong id="route">바람결</strong><span id="legInfo">지형을 불러오는 중…</span><span>깃발이 있는 마을에 착지하면 체력이 채워집니다.</span><div id="hint">불러오는 중…</div></section>
-<footer><span><kbd>WASD</kbd>걷기 5m당 1 · 공중 조절</span><span><kbd>Space</kbd>꾹 눌러 점프 3~20</span><span><kbd>좌클릭 · 드래그</kbd>발차기 10</span><span><kbd>우클릭 유지</kbd>스윙 5</span><span><kbd>R</kbd>재도전</span></footer>
+<section id="brief"><strong id="route">바람결</strong><span id="legInfo">지형을 불러오는 중…</span><span>짐을 들고 다음 마을로 날아가세요. 습격 중이면 남은 체력으로 도둑을 쫓아내야 배달이 완료됩니다.</span><div id="hint">불러오는 중…</div></section>
+<footer><span><kbd>WASD</kbd>걷기 5m당 1 · 공중 조절</span><span><kbd>Space</kbd>꾹 눌러 점프 3~20</span><span><kbd>지상 좌클릭</kbd>짐 평타</span><span><kbd>공중 좌클릭 · 드래그</kbd>발차기 10</span><span><kbd>우클릭 유지</kbd>스윙 5</span><span><kbd>R</kbd>재도전</span></footer>
 <script src="../shared/gamekit.js"></script>
 <script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
 <script type="module" src="main.js"></script>

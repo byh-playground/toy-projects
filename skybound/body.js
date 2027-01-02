@@ -75,6 +75,7 @@ class Limb {
 class Athlete {
   hip = new V();
   hand = new V();
+  leftHand = new V();
   velocity = new V();
   time = 0;
   phase = 0;
@@ -129,6 +130,8 @@ class Athlete {
     wallSpeed = 0,
     landingSpeed = 0,
     taut = false,
+    attack = null,
+    carrySling = false,
   }) {
     const speed = Math.hypot(v.x, v.z);
     const run = Math.min(1, speed / 8);
@@ -160,7 +163,10 @@ class Athlete {
     const side = this.strikeSide;
     const kickTwist = strike ? side * (extension * 1.1 - 0.43) : 0;
     const hips = right.clone().applyAxisAngle(up, kickTwist + 0.18 * run * Math.sin(this.phase));
-    const shoulders = right.clone().applyAxisAngle(up, -kickTwist * 0.87 - 0.27 * run * Math.sin(this.phase));
+    const attackTwist = attack ? attack.side * Math.sin(Math.min(1, attack.t) * Math.PI) * 0.85 : 0;
+    const shoulders = right
+      .clone()
+      .applyAxisAngle(up, -kickTwist * 0.87 - attackTwist - 0.27 * run * Math.sin(this.phase));
     // A spring about the balance point absorbs a landing, a taut rope or an abrupt reversal.
     this.recoilSpeed
       .addScaledVector(impulse, -0.65)
@@ -228,6 +234,23 @@ class Athlete {
       let reach;
       if (anchor && s === 1) {
         reach = new V().subVectors(anchor, this.hip).sub(this.chest.goal);
+      } else if (attack && s === -1) {
+        // 평타: 짐 든 팔이 모션 궤적을 따라간다 (combat이 준 각도).
+        const a = attack.angle;
+        if (attack.kind === 'slam') {
+          const lift = Math.sin(Math.min(1, attack.t) * Math.PI);
+          reach = local(-0.34, -0.1 + lift * 0.85 - attack.t * attack.t * 0.55, 0.25 + attack.t * 0.5);
+        } else if (attack.kind === 'throw' || attack.kind === 'roll') {
+          const wind = attack.t < 0.38 ? attack.t / 0.38 : 1 - (attack.t - 0.38) / 0.62;
+          reach = local(-0.42, 0.28 + wind * 0.3, 0.55 - wind * 0.95);
+        } else if (attack.kind === 'shake') {
+          reach = local(-0.45 - Math.sin(attack.t * 26) * 0.14, 0.42, 0.5 + Math.cos(attack.t * 26) * 0.1);
+        } else {
+          reach = local(Math.sin(a) * 0.78, 0.18 + Math.sin(attack.t * Math.PI) * 0.22, Math.cos(a) * 0.72);
+        }
+      } else if (s === -1 && grounded && charge < 0.02) {
+        // 왼손은 짐 담당: 옆으로 들어 짐/줄을 잡는다. 오른손은 로프 전용.
+        reach = local(-0.58, -0.3 + 0.08 * run * Math.sin(this.phase), 0.2);
       } else if (grounded) {
         reach = local(
           s * (0.1 + 0.16 * squat),
@@ -239,6 +262,8 @@ class Athlete {
         if (strike) reach = local(s * 0.57, s === side ? 0.4 : -0.19, s === side ? -0.25 : 0.26);
         if (kick || aim) reach.addScaledVector(kick || aim, -0.37);
       }
+      if (attack && s === 1 && grounded && !anchor)
+        reach.add(local(attack.side * 0.22, 0.18, -0.3));
       arm.pose(shoulders, reach, local(s * 0.42, -0.55, -1));
     }
 
@@ -300,6 +325,7 @@ class Athlete {
         }
     }
     this.hand.addVectors(this.hip, this.arms[1].tip.point);
+    this.leftHand.addVectors(this.hip, this.arms[0].tip.point);
     this.kickFoot.addVectors(this.hip, this.legs[side > 0 ? 1 : 0].tip.point);
     const spine = this.chest.point.clone().sub(this.pelvis.point).normalize();
     const shoulderAxis = this.arms[1].base.point.clone().sub(this.arms[0].base.point).normalize();

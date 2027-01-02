@@ -12,6 +12,9 @@ import { Flight, tick } from './flight.js';
 import { createWorld } from './world.js';
 import { createBody } from './body.js';
 import { createBird } from './bird.js';
+import { Combat } from './combat.js';
+import { Sfx } from './sound.js';
+import { cargoById, CARGO } from './cargo.js';
 
 import { loadGround } from './surface.js';
 import { createSky, air } from './atmosphere.js';
@@ -46,6 +49,9 @@ async function boot() {
   const world = createWorld(scene, groundMaterial),
     body = createBody(scene),
     bird = createBird(scene);
+  const sfx = new Sfx();
+  const combat = new Combat(scene, journey, sfx);
+  journey.onEvent = (kind, data) => combat.handleEvent(kind, data);
   const $ = (id) => document.getElementById(id);
   let flyover = null,
     showTime = 0;
@@ -144,7 +150,12 @@ async function boot() {
       if (e.button === 0) endPreview();
       return;
     }
-    if (e.button === 0) journey.startKick();
+    sfx.ensure();
+    // 지상 좌클릭 = 짐 평타, 공중 좌클릭 = 기존 발차기 조준.
+    if (e.button === 0) {
+      if (f.grounded && !f.charging) combat.tryAttack();
+      else journey.startKick();
+    }
     if (e.button === 2) {
       // A flick and click can arrive between two rendered frames.
       aimCamera(f.v.length(), 0);
@@ -161,6 +172,7 @@ async function boot() {
     if (e.button === 2) f.release();
   });
   addEventListener('keydown', (e) => {
+    sfx.ensure();
     if (!playing || e.repeat) return;
     if (flyover) {
       if (e.code === 'Space') endPreview();
@@ -196,7 +208,7 @@ async function boot() {
       heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.12;
       facing.set(Math.sin(heading), 0, -Math.cos(heading));
     }
-    body.step({ ...f, forward: facing, dt: tick, failed: journey.failed });
+    body.step({ ...f, forward: facing, dt: tick, failed: journey.failed, attack: combat.bodyAttack, carrySling: combat.held.sling });
   }
   function aimCamera(speed, dt) {
     const distance = 6.3 + Math.min(2.4, speed * 0.019);
@@ -254,6 +266,7 @@ async function boot() {
     const dt = elapsed * (f.aim ? 0.34 : 1);
     if (playing) showTime += elapsed;
     let arrived = false;
+    if (playing && !flyover) combat.preStep(dt);
     if (playing && !flyover) acc += dt;
     else if (!body.ready) pose();
     while (acc >= tick) {
@@ -321,6 +334,11 @@ async function boot() {
     villages(playing ? dt : 0);
     airflow(speed);
     bird({ ...f, hand: body.hand, dt: playing ? dt : 0 });
+    combat.update(playing ? dt : 0, { body, camera, playing });
+    if (!flyover && combat.shake > 0) {
+      camera.position.x += (Math.random() - 0.5) * combat.shake * 0.22;
+      camera.position.y += (Math.random() - 0.5) * combat.shake * 0.18;
+    }
     for (const mesh of bursts)
       if (mesh.visible) {
         const age = (f.time - mesh.userData.start) / 0.43;
@@ -334,7 +352,7 @@ async function boot() {
       arrow.setDirection(f.aim);
     }
     camera.updateMatrixWorld();
-    if (!flyover || !playing || arrived) hud.render(camera, dt, playing);
+    if (!flyover || !playing || arrived) hud.render(camera, dt, playing, combat);
     $('speed').textContent = Math.round(speed * 3.6);
     $('alt').textContent = '고도 ' + Math.round(f.p.y) + ' m';
     $('aim').style.setProperty('--power', f.charge * 100 + '%');
@@ -344,6 +362,40 @@ async function boot() {
     finish.render(center, showTime);
     requestAnimationFrame(frame);
   }
+  // 검수·자동화 훅 (배포본 마커: cargo-combat-1)
+  window.__skybound = {
+    version: 'cargo-combat-1',
+    journey,
+    flight: f,
+    combat,
+    body,
+    camera,
+    scene,
+    cargoList: CARGO.map((c) => c.id),
+    capture() {
+      finish.render(f.p, showTime);
+      return canvas.toDataURL('image/png');
+    },
+    start() {
+      playing = true;
+      $('hint').hidden = true;
+
+    },
+    setCargo(id) {
+      journey.cargo = cargoById(id);
+      journey.cargoAge = 0;
+      journey.applyCargo();
+      combat.held.setCargo(id);
+    },
+    forceRaid() {
+      const to = journey.leg.to;
+      f.p.set(to.x, ground(to.x, to.z), to.z);
+      f.v.set(0, 0, 0);
+      f.grounded = true;
+      journey.phase = 'travel';
+      journey.startRaid();
+    },
+  };
   requestAnimationFrame(frame);
 }
 boot().catch((error) => {

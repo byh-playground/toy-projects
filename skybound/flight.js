@@ -26,6 +26,10 @@ export class Flight {
   time = 0;
   kickTime = 0;
   anchor = null;
+  // 짐 성질(수치 근사): Journey가 짐에 맞춰 채운다. 질량 배율이 점프·발차기
+  // 충격과 낙하를 바꾸고, 부력(풍선)은 공중에서 계속 떠오르게 한다.
+  cargoMass = 1;
+  buoyancy = 0;
   progress = 0;
   taut = false;
   constructor(ground, motion, blocked, water) {
@@ -73,7 +77,7 @@ export class Flight {
     if (!this.aim) return;
     if (!this.grounded) {
       this.kick = this.aim;
-      this.v.addScaledVector(this.kick, -39);
+      this.v.addScaledVector(this.kick, -39 * Math.pow(this.cargoMass, -0.25));
       this.kickTime = 0.24;
     }
     this.aim = null;
@@ -124,7 +128,7 @@ export class Flight {
       const base = Math.atan2(vertical, horizontal);
       const tilt = Math.min(0, this.pitch - defaultPitch) + Math.max(0, this.pitch);
       const elevation = Math.min(Math.PI / 2, Math.max(0.25, slope + 0.16, base + tilt * 0.72));
-      const power = Math.hypot(vertical, horizontal);
+      const power = Math.hypot(vertical, horizontal) * Math.pow(this.cargoMass, -0.18);
       this.v.addScaledVector(this.forward, power * Math.cos(elevation));
       this.v.y =
         Math.max(0, this.v.y) + Math.min(vertical, power * Math.sin(elevation)) + (gravity * tick) / 2;
@@ -205,16 +209,17 @@ export class Flight {
       .addScaledVector(this.right, keys.has('KeyD') - keys.has('KeyA'))
       .normalize();
     if (this.grounded) {
-      if (this.charging) this.charge = Math.min(1, this.charge + tick / 0.88);
+      if (this.charging) this.charge = Math.min(1, this.charge + tick / (0.88 * (0.8 + 0.2 * this.cargoMass)));
       const speed = v.length();
       if (speed < 15) {
         const slope = this.normal(p.x, p.z);
         move.projectOnPlane(slope).normalize();
         // Track only the speed supplied by walking, including its brief run-out.
-        this.drive += ((move.lengthSq() ? 11 : 0) - this.drive) * 0.12;
-        v.lerp(move.multiplyScalar(11), 0.12);
+        const walkSpeed = 11 * Math.pow(this.cargoMass, -0.12);
+        this.drive += ((move.lengthSq() ? walkSpeed : 0) - this.drive) * 0.12;
+        v.lerp(move.multiplyScalar(walkSpeed), 0.12);
       } else {
-        this.drive = move.lengthSq() ? 11 : 0;
+        this.drive = move.lengthSq() ? 11 * Math.pow(this.cargoMass, -0.12) : 0;
         v.addScaledVector(move, tick * 13);
       }
     } else {
@@ -228,8 +233,9 @@ export class Flight {
       v.add(delta);
     }
     const state = { x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z };
-    this.motion.drift(state, tick * 1000, this.grounded ? 0.23 : drag);
-    this.motion.gravity(state, -gravity, tick * 1000);
+    this.motion.drift(state, tick * 1000, this.grounded ? 0.23 : drag * (0.75 + 0.25 / this.cargoMass));
+    const fall = gravity * (0.9 + 0.1 * this.cargoMass) - (this.grounded ? 0 : this.buoyancy);
+    this.motion.gravity(state, -fall, tick * 1000);
     v.set(state.vx, state.vy, state.vz);
     const fromX = p.x,
       fromZ = p.z;

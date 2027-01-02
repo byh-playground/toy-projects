@@ -8,7 +8,7 @@ export class HUD {
     this.map = new TrailMap(el('map'));
     this.pos = new Vector3();
   }
-  render(camera, dt, playing) {
+  render(camera, dt, playing, combat = null) {
     const { leg, hp, visited, notice, preview, f } = this.trip;
     const { from, to, budget } = leg;
     const distance = Math.hypot(to.x - f.p.x, to.z - f.p.z);
@@ -22,6 +22,16 @@ export class HUD {
       el('legInfo').textContent = meters(leg.distance) + ' · 구간 체력 ' + budget;
     }
     el('distance').textContent = meters(distance);
+    const cargo = this.trip.cargo;
+    const cargoKey = cargo.id + ':' + this.trip.score + ':' + this.trip.phase + ':' + (combat?.remaining ?? 0);
+    if (this.cargoKey !== cargoKey) {
+      this.cargoKey = cargoKey;
+      el('cargoName').textContent = '짐 ' + cargo.name;
+      el('score').textContent = '배달 완료 ' + this.trip.score;
+      el('thieves').textContent =
+        this.trip.phase === 'combat' ? '도둑 ' + (combat?.remaining ?? 0) + '명 남음' : '';
+      el('thieves').hidden = this.trip.phase !== 'combat';
+    }
     el('hp').textContent = hp > 0 && hp < 1 ? '<1' : Math.floor(hp + 1e-7);
     el('health').classList.toggle('low', hp < Math.max(10, budget * 0.2));
     el('life').style.width = (100 * hp) / budget + '%';
