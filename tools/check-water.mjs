@@ -11,7 +11,7 @@ const { motion } = runInNewContext((await readFile('shared/gamekit.js', 'utf8'))
 });
 function drop(x, z, y) {
   const f = new Flight(solidAtPoint, motion, wallAt, waterAt);
-  const trip = new Journey(f);
+  const trip = new Journey(f, { fixedFirstCargo: 'pan', rng: () => 0.99 });
   f.p.set(x, y, z);
   f.grounded = false;
   f.v.y = -180;

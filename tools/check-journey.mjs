@@ -11,7 +11,14 @@ const { motion } = runInNewContext((await readFile('shared/gamekit.js', 'utf8'))
   TextEncoder,
   TextDecoder,
 });
-const flat = () => new Journey(new Flight(() => 0, motion));
+// 결정적 검사: 첫 짐 프라이팬 고정, 습격 확률 롤은 항상 빗나감, 배달 후에도 프라이팬 유지.
+const deterministic = (flight) => {
+  const j = new Journey(flight, { fixedFirstCargo: 'pan', rng: () => 0.99 });
+  const assign = j.assignCargo.bind(j);
+  j.assignCargo = () => assign('pan');
+  return j;
+};
+const flat = () => deterministic(new Flight(() => 0, motion));
 function run(j, n) {
   for (let i = 0; i < n; i++) j.step();
 }
@@ -69,14 +76,15 @@ last.f.grounded = false;
 last.hp = 0;
 run(last, 40);
 assert.equal(last.visited.size, 0);
-run(last, 330);
+run(last, 620); // 착지 + 주민 수령 연출(1.7초) 뒤 배달 완료
 assert.equal(last.visited.size, 1);
 assert.equal(last.leg.to.id, 'port');
-const real = new Journey(new Flight(floorAt, motion, wallAt, waterAt));
+const real = deterministic(new Flight(floorAt, motion, wallAt, waterAt));
 real.beginCharge();
 run(real, 120);
 real.jump();
 for (let i = 0; i < 1300 && !real.f.grounded; i++) real.step();
+run(real, 260);
 assert.equal(real.leg.from.id, 'mill');
 assert.equal(real.hp, real.leg.budget);
 const current = real.leg;
@@ -108,12 +116,13 @@ console.log(
 );
 
 // Face the target from the actual touchdown point, even for an off-centre landing.
-const auto = new Journey(new Flight(floorAt, motion, wallAt, waterAt));
+const auto = deterministic(new Flight(floorAt, motion, wallAt, waterAt));
 for (let i = 0; i < 2; i++) {
   auto.beginCharge();
   run(auto, 120);
   auto.jump();
   for (let n = 0; n < 1500 && !auto.f.grounded; n++) auto.step();
+  run(auto, 260);
   assert.equal(auto.visited.size, i + 1);
   const { p, forward } = auto.f,
     goal = auto.leg.to;

@@ -14,7 +14,7 @@ const { motion } = runInNewContext((await readFile('shared/gamekit.js', 'utf8'))
 });
 function air(keys, ticks, yaw = 0) {
   const f = new Flight(() => 0, motion);
-  const j = new Journey(f);
+  const j = new Journey(f, { fixedFirstCargo: 'pan', rng: () => 0.99 });
   f.yaw = yaw;
   f.look(0, 0);
   j.beginCharge();
