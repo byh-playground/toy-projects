@@ -38,7 +38,10 @@ async function check(){
     await desktop.goto(process.argv[2]||'http://127.0.0.1:'+server.address().port+'/toy-projects/')
     await desktop.locator('a[href*="skybound"]').click()
     await desktop.waitForURL('**/skybound/')
-    await desktop.waitForFunction(()=>document.querySelector('#game') && document.querySelector('#place')?.textContent==='물레마을',null,{timeout:60000})
+    // 초입 연출이 먼저 뜬다: HUD(#place 등)는 연출이 끝나야 렌더되므로
+    // 시작 전에는 연출 상태와 시작 안내를 확인하고, 실제 플레이 경로
+    // (클릭해서 시작 → Space로 건너뛰기)를 밟아 목적지 표시를 검증한다.
+    await desktop.waitForFunction(()=>document.querySelector('#game') && document.body.classList.contains('intro') && document.querySelector('#hint')?.textContent==='클릭해서 시작',null,{timeout:60000})
     const scene=await desktop.locator('#game').evaluate(canvas=>{
       const gl=canvas.getContext('webgl2')
       const ext=gl.getExtension('WEBGL_debug_renderer_info')
@@ -49,6 +52,11 @@ async function check(){
     console.log('Skybound scene ready',scene)
     await desktop.mouse.click(scene.x,scene.y)
     await desktop.waitForFunction(()=>!!document.pointerLockElement && document.querySelector("#hint").hidden,null,{timeout:60000})
+    // 연출 중 Space는 차지 점프가 아니라 건너뛰기다. 한 번 눌러 연출을
+    // 끝낸 뒤에야 목적지·체력이 표시되고 차지 점프를 받을 수 있다.
+    await desktop.keyboard.press('Space')
+    await desktop.waitForFunction(()=>!document.body.classList.contains('intro') && document.querySelector('#place')?.textContent==='물레마을' && document.querySelector('#hp')?.textContent==='50',null,{timeout:60000})
+    console.log('Verified Skybound intro skip to first destination',desktop.url())
     await desktop.keyboard.down('Space')
     await desktop.waitForFunction(()=>parseFloat(document.querySelector('#aim').style.getPropertyValue('--power'))>80,null,{timeout:90000})
     await desktop.keyboard.up('Space')
