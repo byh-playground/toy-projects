@@ -13,6 +13,7 @@ export class Flight {
   right = new V(1, 0, 0);
   view = new V();
   keys = new Set();
+  stick = null; // 모바일 가상 스틱 {x: 오른쪽, y: 전진}, 크기 0~1
   charge = 0;
   grounded = true;
   drive = 0;
@@ -206,8 +207,10 @@ export class Flight {
     const move = this.forward
       .clone()
       .multiplyScalar(keys.has('KeyW') - keys.has('KeyS'))
-      .addScaledVector(this.right, keys.has('KeyD') - keys.has('KeyA'))
-      .normalize();
+      .addScaledVector(this.right, keys.has('KeyD') - keys.has('KeyA'));
+    if (this.stick) move.addScaledVector(this.forward, this.stick.y).addScaledVector(this.right, this.stick.x);
+    const moveMag = Math.min(1, move.length());
+    if (moveMag > 0) move.normalize();
     if (this.grounded) {
       if (this.charging) this.charge = Math.min(1, this.charge + tick / (0.88 * (0.8 + 0.2 * this.cargoMass)));
       const speed = v.length();
@@ -215,11 +218,11 @@ export class Flight {
         const slope = this.normal(p.x, p.z);
         move.projectOnPlane(slope).normalize();
         // Track only the speed supplied by walking, including its brief run-out.
-        const walkSpeed = 11 * Math.pow(this.cargoMass, -0.12);
+        const walkSpeed = 11 * Math.pow(this.cargoMass, -0.12) * moveMag;
         this.drive += ((move.lengthSq() ? walkSpeed : 0) - this.drive) * 0.12;
         v.lerp(move.multiplyScalar(walkSpeed), 0.12);
       } else {
-        this.drive = move.lengthSq() ? 11 * Math.pow(this.cargoMass, -0.12) : 0;
+        this.drive = move.lengthSq() ? 11 * Math.pow(this.cargoMass, -0.12) * moveMag : 0;
         v.addScaledVector(move, tick * 13);
       }
     } else {
@@ -228,7 +231,7 @@ export class Flight {
       // responsive, but holding it supplies at most 22 m/s of horizontal control.
       const input = move.lengthSq() > 0;
       const factor = 1 - Math.exp(-(input ? 5.5 : 3.8) * tick);
-      const delta = move.multiplyScalar(22).sub(this.steering).multiplyScalar(factor);
+      const delta = move.multiplyScalar(22 * moveMag).sub(this.steering).multiplyScalar(factor);
       this.steering.add(delta);
       v.add(delta);
     }

@@ -1,6 +1,7 @@
 import { origin, nextLeg } from './route.js';
 import { tick } from './flight.js';
 import { pickCargo, massAt } from './cargo.js';
+import { floorAt, wallAt, waterAt, solidAtPoint } from './regions.js';
 
 export const costs = { kick: 10, rope: 5, walk: 1 / 5 };
 const chargePrices = [3, 5, 9, 14, 20];
@@ -36,8 +37,44 @@ export function raidComposition(score) {
   return kinds;
 }
 
+// 거인 보스 확률(PRD 8장): 배고픈 거인이라 음식 짐·가치 있는 짐일수록,
+// 먼 마을일수록, 거인이 걸어 다닐 만한 평평한 터가 마을 둘레에 있을수록
+// 가중치가 높다. site는 0~1의 터 적합도.
+const FOOD_CARGO = new Set(['watermelon', 'pumpkin', 'eggs', 'chicken', 'tuna', 'baguette']);
+export function bossChance(cargo, distance, score, site) {
+  const base =
+    0.09 +
+    cargo.raid * 0.18 +
+    (FOOD_CARGO.has(cargo.id) ? 0.11 : 0) +
+    Math.min(0.16, distance / 6500) +
+    Math.min(0.09, score * 0.014);
+  return Math.min(0.68, base * (0.2 + 0.95 * site));
+}
+// 마을 둘레에서 거인이 이동할 만한 터(평평하고 물·건물이 없는 땅)의 비율.
+export function bossSiteScore(village) {
+  let good = 0;
+  let total = 0;
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    for (const r of [42, 58, 74]) {
+      const x = village.x + Math.cos(a) * r;
+      const z = village.z + Math.sin(a) * r;
+      total++;
+      const y = floorAt(x, z);
+      if (waterAt(x, z) > solidAtPoint(x, z) + 0.05) continue;
+      if (wallAt(x, z, y)) continue;
+      const slope =
+        Math.abs(floorAt(x + 6, z) - floorAt(x - 6, z)) +
+        Math.abs(floorAt(x, z + 6) - floorAt(x, z - 6));
+      if (slope < 7) good++;
+    }
+  }
+  return total ? good / total : 0;
+}
+
 // 여정 상태기계: travel(비행) → 도착 시 습격이면 combat(남은 체력으로 전투,
-// 도착 즉시 리필 금지) → receiving(주민이 나와 받음) → 다음 구간에서 리필.
+// 도착 즉시 리필 금지) → deliver(중앙 공터 우체국으로 걸어가 건네고
+// 다음 짐을 받는 연출, delivery.js) → 다음 구간에서 리필.
 // 전투에서 지면 처음부터(점수 리셋). 점수는 배달 완료 수.
 export class Journey {
   visited = new Set();
@@ -49,7 +86,7 @@ export class Journey {
   score = 0;
   phase = 'travel';
   raid = null;
-  receiving = 0;
+  deliverAfterRaid = false;
   cargoAge = 0;
   defeatPending = false;
   onEvent = null;
@@ -58,6 +95,8 @@ export class Journey {
     this.rng = options.rng || Math.random;
     // 초입 연출 단계에서 첫 짐을 프라이팬으로 고정할 수 있는 구조.
     this.fixedFirstCargo = options.fixedFirstCargo || null;
+    // 초입 연출: 첫 도착은 습격이 보장돼 프라이팬 전투를 배운다 (PRD 9장 3~4)
+    this.introRaid = !!options.introRaid;
     this.cargo = pickCargo(this.rng, null, this.fixedFirstCargo);
     this.chickenTimer = 2.5;
     this.applyCargo();
@@ -89,7 +128,7 @@ export class Journey {
     return false;
   }
   beginCharge() {
-    if (this.phase === 'receiving') return;
+    if (this.phase === 'deliver') return;
     if (this.f.grounded && this.afford(3)) this.f.charging = true;
   }
   get preview() {
@@ -111,7 +150,7 @@ export class Journey {
     return true;
   }
   startKick() {
-    if (this.phase === 'receiving') return;
+    if (this.phase === 'deliver') return;
     if (!this.f.grounded && !this.f.kickTime && this.afford(costs.kick)) this.f.startKick();
   }
   releaseKick() {
@@ -125,7 +164,7 @@ export class Journey {
     return true;
   }
   shoot(eye, dir) {
-    if (this.phase === 'receiving') return;
+    if (this.phase === 'deliver') return;
     if (this.f.anchor || !this.afford(costs.rope)) return;
     this.f.shoot(eye, dir);
     this.spend(costs.rope);
@@ -190,11 +229,23 @@ export class Journey {
   }
   // 적에게 맞음(강탈): 체력 감소. 넉백은 combat이 비행 속도에 적용한다.
   hurt(amount) {
-    if (this.failed || this.phase === 'receiving') return this.hp;
+    if (this.failed || this.phase === 'deliver') return this.hp;
     this.spend(amount);
     this.emit('hurt', amount);
-    if (this.hp <= 0 && this.phase === 'combat') this.defeat();
+    if (this.hp <= 0 && (this.phase === 'combat' || this.phase === 'boss')) this.defeat();
     return this.hp;
+  }
+  // 거인 보스: 음식 창고를 노리는 거인과 남은 체력으로 싸운다(PRD 8장).
+  startBoss() {
+    this.phase = 'boss';
+    this.raid = { village: this.leg.to, kinds: [], boss: true };
+    this.message('배고픈 거인이 ' + this.leg.to.name + ' 음식 창고를 노린다!', 2.6, 'damage');
+    this.emit('boss', this.raid);
+  }
+  winBoss() {
+    if (this.phase !== 'boss') return;
+    this.raid = null;
+    this.startDeliver(true, '거인을 쫓아냈다!');
   }
   startRaid() {
     this.phase = 'combat';
@@ -202,24 +253,29 @@ export class Journey {
     this.message(this.leg.to.name + ' 습격! 도둑을 쫓아내세요', 2.4, 'damage');
     this.emit('raid', this.raid);
   }
-  // 도둑을 다 쫓아냄 → 주민이 나와 배달품을 받는다.
+  // 도둑을 다 잡음 → 중앙 공터 우체국으로 걸어가 배달 연출.
   winRaid() {
     if (this.phase !== 'combat') return;
     this.raid = null;
-    this.startReceiving(true);
+    this.startDeliver(true);
   }
-  startReceiving(afterRaid = false) {
-    this.phase = 'receiving';
-    this.receiving = 1.7;
-    if (this.f.grounded) this.resetMotion();
-    else {
-      this.f.keys.clear();
-      this.f.charging = false;
-      this.f.charge = 0;
-    }
-    if (!afterRaid) this.message(this.leg.to.name + ' 도착', 1.6, 'arrival');
-    else this.message('도둑을 쫓아냈다!', 1.6, 'arrival');
-    this.emit('receiving', { afterRaid });
+  startDeliver(afterRaid = false, winText = null) {
+    this.phase = 'deliver';
+    this.deliverAfterRaid = afterRaid;
+    this.f.keys.clear();
+    this.f.stick = null;
+    this.f.charging = false;
+    this.f.charge = 0;
+    this.f.release();
+    this.f.aim = null;
+    if (!afterRaid) this.message(this.leg.to.name + ' 도착 · 우체국으로', 1.8, 'arrival');
+    else this.message((winText || '도둑을 잡았다!') + ' · 우체국으로', 1.8, 'arrival');
+    this.emit('deliver', { afterRaid });
+  }
+  // 다음 짐을 미리 정해 직원이 건네는 연출에 쓴다.
+  prepareNextCargo() {
+    this.nextCargo = pickCargo(this.rng, this.cargo?.id, null);
+    return this.nextCargo;
   }
   finishDelivery() {
     const home = this.leg.to;
@@ -227,7 +283,13 @@ export class Journey {
     this.score++;
     this.leg = nextLeg(home, this.visited);
     this.hp = this.leg.budget;
-    this.assignCargo();
+    if (this.nextCargo) {
+      this.cargo = this.nextCargo;
+      this.nextCargo = null;
+      this.cargoAge = 0;
+      this.chickenTimer = 2 + this.rng() * 2;
+      this.applyCargo();
+    } else this.assignCargo();
     this.phase = 'travel';
     this.resetMotion();
     this.f.faceDestination(this.leg.to);
@@ -251,11 +313,14 @@ export class Journey {
     if (this.notice && f.time >= this.notice.until) this.notice = null;
     this.cargoAge += tick;
     if (this.cargo.melt) this.applyCargo();
-    if (this.phase === 'receiving') {
+    if (this.phase === 'deliver') {
+      // 이동은 배달 연출(delivery.js)이 직접 몬다. 입력만 막는다.
       f.keys.clear();
+      f.stick = null;
       f.charging = false;
       f.charge = 0;
-      this.receiving -= tick;
+      f.time += tick;
+      return;
     }
     f.step();
     // 살아있는 닭: 비행 중 가끔 퍼덕여 위쪽 충격량을 준다.
@@ -269,7 +334,7 @@ export class Journey {
     }
     if (f.entry) {
       this.hp = 0;
-      if (this.phase === 'combat') {
+      if (this.phase === 'combat' || this.phase === 'boss') {
         this.defeat();
         return;
       }
@@ -290,7 +355,7 @@ export class Journey {
         1.5,
         'damage',
       );
-      if (this.hp <= 0 && this.phase === 'combat') {
+      if (this.hp <= 0 && (this.phase === 'combat' || this.phase === 'boss')) {
         this.defeat();
         return;
       }
@@ -301,21 +366,41 @@ export class Journey {
         f.charge = 0;
       } else f.charge = Math.min(f.charge, maxCharge(this.hp));
     }
-    if (this.phase === 'receiving') {
-      if (this.receiving <= 0) this.finishDelivery();
+    if (this.phase === 'deliver') return; // 연출 종료 시 finishDelivery 호출
+    // 초입 첫 도착 습격은 착지 전에 시작해, 날아드는 동안 습격과
+    // 주민이 집으로 도망가는 장면이 보이게 한다 (근사: 75m 안).
+    if (
+      this.introRaid &&
+      this.score === 0 &&
+      this.phase === 'travel' &&
+      !f.grounded &&
+      Math.hypot(f.p.x - this.leg.to.x, f.p.z - this.leg.to.z) < 75
+    ) {
+      this.startRaid();
       return;
     }
     if (!f.grounded) return;
     if (this.phase === 'travel' && this.leg.to.contains(f.p)) {
       // 도착: 습격이면 남은 체력으로 싸우고, 아니면 주민이 나와 받는다.
       // 체력이 거의 없이 도착한 경우엔 습격을 굴리지 않는다(기존 도착 보장 유지).
-      if (this.hp >= 5 && this.rng() < raidChance(this.cargo, this.leg.distance)) this.startRaid();
-      else this.startReceiving();
+      // 단 초입 첫 도착은 습격 보장 (걸어서 도착한 경우 포함).
+      // 거인 보스는 첫 배달을 마친 뒤부터 (초입 학습 구간 보호).
+      const firstRaid = this.introRaid && this.score === 0;
+      const site = this.hp >= 15 && this.score >= 1 ? bossSiteScore(this.leg.to) : 0;
+      if (firstRaid) this.startRaid();
+      else if (
+        this.score >= 1 &&
+        this.hp >= 15 &&
+        this.rng() < bossChance(this.cargo, this.leg.distance, this.score, site)
+      )
+        this.startBoss();
+      else if (this.hp >= 5 && this.rng() < raidChance(this.cargo, this.leg.distance)) this.startRaid();
+      else this.startDeliver();
     } else if (this.hp === 0 && this.phase === 'travel') {
       this.failed = true;
       this.resetMotion();
       this.message('체력 소진 · ' + this.leg.from.name + '에서 재도전', 1.45, 'failure');
-    } else if (this.hp === 0 && this.phase === 'combat') {
+    } else if (this.hp === 0 && (this.phase === 'combat' || this.phase === 'boss')) {
       this.defeat();
     }
   }

@@ -1,4 +1,4 @@
-import { readFile, writeFile, copyFile, mkdir, readdir, unlink } from 'node:fs/promises';
+import { readFile, writeFile, copyFile, mkdir, readdir, unlink, access } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -38,11 +38,17 @@ for (const { name } of toys) {
         await mkdir(join(dir, 'textures'), {recursive:true});
         for(const path of await readdir(join(name,'textures')))
             await copyFile(join(name,'textures',path),join(dir,'textures',path));
+        await mkdir(join(dir, 'models'), {recursive:true});
+        // GLB 바이너리는 웹 업로드로 레포에 들어온다. 없을 때는 절차 메시 폴백으로 배포된다.
+        if (await access(join(name,'models')).then(()=>true,()=>false))
+            for(const path of await readdir(join(name,'models')))
+                if (path.endsWith('.glb')) await copyFile(join(name,'models',path),join(dir,'models',path));
+        await mkdir(join(dir, 'vendor'), {recursive:true});
         html = html.replace('../node_modules/three/build/three.module.js', './three.module.js');
         for (const path of await readdir(name)) {
             if (path.endsWith('.js')) modules.push(path);
         }
-        modules.push('three.module.js', 'three.core.js');
+        modules.push('three.module.js', 'three.core.js', 'vendor/GLTFLoader.js', 'vendor/BufferGeometryUtils.js');
         for (const path of modules) {
             const source = path.startsWith('three.') ? 'node_modules/three/build' : name;
             await copyFile(join(source, path), join(dir, path));

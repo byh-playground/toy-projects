@@ -3,10 +3,29 @@ import * as T from 'three';
 
 const V = T.Vector3;
 const up = new V(0, 1, 0);
-const ink = 0x171729,
-  ivory = 0xfff5da,
-  red = 0xf31a21;
+// 블룸 태권도 캐릭터 문법 (src/dojang/scene.js 실측):
+// 피부 0xffbb84, 머리 r0.192·세로 0.92, 흰자 r0.083이 중심 앞 0.177·옆 0.081에서
+// 머리 표면 밖으로 튀어나오고 동공 r0.023, 네이비 머리캡(라테 프로파일)+팀 밴드,
+// 납작한 귀 r0.049. 피격 시 눈 찌그러짐/한쪽 팝, KO 시 X 눈. roughness 0.83.
+// 옷은 상의·바지·신발을 색으로 분리한다 — 피부/맨다리/상의가 한 색으로 뭉개지면
+// 유령처럼 보인다. 스팬은 테이퍼(굵→얇 구간 겹침)로 팔다리 실루엣을 만든다.
+const ink = 0x11182e,
+  ivory = 0xfff5da, // 주인공 상의(도복풍) 전용. 피부·다리에는 쓰지 않는다.
+  skinTone = 0xffbb84,
+  pantsNavy = 0x2f3a5e,
+  shoeBrown = 0x4a3626,
+  red = 0xf31a21,
+  eyeWhite = 0xfffaf1,
+  hairNavy = 0x192039;
 const offset = (a, dir, n) => a.clone().addScaledVector(dir, n);
+const shade = (color, f) => new T.Color(color).multiplyScalar(f).getHex();
+// 바지를 안 넘긴 NPC는 상의에서 어둡고 채도 낮은 톤을 뽑아 상의와 분리한다.
+const derivePants = (suit) => {
+  const c = new T.Color(suit);
+  const hsl = {};
+  c.getHSL(hsl);
+  return c.setHSL(hsl.h, Math.min(0.55, hsl.s * 0.72), Math.min(0.3, hsl.l * 0.52)).getHex();
+};
 
 // Solve in the translating frame of the hips. Changes of velocity are felt as
 // impulses, while uniform flight at any speed leaves the skeleton intact.
@@ -94,11 +113,25 @@ class Athlete {
   lastKick = null;
   limp = false;
   transform = new T.Object3D();
-  constructor(scene) {
-    this.scarf = new Scarf(scene);
+  constructor(scene, options = {}) {
+    // 유저와 같은 래그돌 문법(관절 솔버 + 구 스팬 렌더)을 주민·도둑도 쓴다.
+    // 색·모자·복면·자루만 다르고 형태 언어는 같다.
+    this.suit = options.suit ?? ivory;
+    this.accent = options.accent ?? red;
+    this.skin = options.skin ?? skinTone;
+    // 주인공(상의 미지정)은 네이비 바지, NPC는 지정값 또는 상의 파생 톤.
+    this.pants = options.pants ?? (options.suit == null ? pantsNavy : derivePants(this.suit));
+    this.shoes = options.shoes ?? shoeBrown;
+    this.hat = options.hat ?? null;
+    this.mask = !!options.mask;
+    this.sack = !!options.sack;
+    this.belly = options.belly ?? 1;
+    this.scale = options.scale ?? 1;
+    this.hasScarf = options.scarf !== false;
+    this.scarf = this.hasScarf ? new Scarf(scene) : null;
     this.parts = new T.InstancedMesh(
       new T.SphereGeometry(1, 18, 12),
-      new T.MeshStandardMaterial({ roughness: 0.86 }),
+      new T.MeshStandardMaterial({ roughness: 0.83 }),
       72,
     );
     this.parts.frustumCulled = false;
@@ -122,7 +155,7 @@ class Athlete {
     kickTime = 0,
     anchor,
     aim,
-    impact,
+    impact = 0,
     dt,
     ground,
     failed = false,
@@ -132,6 +165,8 @@ class Athlete {
     taut = false,
     attack = null,
     carrySling = false,
+    pose = null, // 'wave' | 'flail' | 'reach' | 'carry'
+    flash = 0,
   }) {
     const speed = Math.hypot(v.x, v.z);
     const run = Math.min(1, speed / 8);
@@ -182,7 +217,7 @@ class Athlete {
     const reachRope = anchor ? anchor.clone().sub(p).normalize() : null;
     if (!failed || reset) {
       this.hip.copy(p).addScaledVector(this.recoil, 0.42);
-      this.hip.y += grounded ? 0.925 + bounce - squat * 0.4 : 0.97;
+      this.hip.y += (grounded ? 0.925 + bounce - squat * 0.4 : 0.97) * this.scale;
     }
     const lean = grounded
       ? local(0.085 * run * Math.sin(this.phase) + load * 0.28, 1, 0.07 + 0.49 * run + 0.94 * squat)
@@ -232,7 +267,15 @@ class Athlete {
     for (const arm of this.arms) {
       const s = arm.side;
       let reach;
-      if (anchor && s === 1) {
+      if (pose === 'wave') {
+        reach = local(s * 0.42, 0.62 + 0.1 * Math.sin(this.time * 7 + s), 0.12);
+      } else if (pose === 'flail') {
+        reach = local(s * 0.55, 0.35 + 0.4 * Math.sin(this.time * 11 + s * 2.4), 0.25 * Math.cos(this.time * 9 + s));
+      } else if (pose === 'reach' && s === 1) {
+        reach = local(0.12, 0.08, 0.62);
+      } else if (pose === 'carry') {
+        reach = local(s * 0.3, -0.18, 0.52);
+      } else if (anchor && s === 1) {
         reach = new V().subVectors(anchor, this.hip).sub(this.chest.goal);
       } else if (attack && s === -1) {
         // 평타: 짐 든 팔이 모션 궤적을 따라간다 (combat이 준 각도).
@@ -324,14 +367,14 @@ class Athlete {
           }
         }
     }
-    this.hand.addVectors(this.hip, this.arms[1].tip.point);
-    this.leftHand.addVectors(this.hip, this.arms[0].tip.point);
+    this.hand.copy(this.arms[1].tip.point).multiplyScalar(this.scale).add(this.hip);
+    this.leftHand.copy(this.arms[0].tip.point).multiplyScalar(this.scale).add(this.hip);
     this.kickFoot.addVectors(this.hip, this.legs[side > 0 ? 1 : 0].tip.point);
     const spine = this.chest.point.clone().sub(this.pelvis.point).normalize();
     const shoulderAxis = this.arms[1].base.point.clone().sub(this.arms[0].base.point).normalize();
     const face = spine.clone().cross(shoulderAxis).normalize();
     this.knot.copy(this.chest.point).addScaledVector(spine, 0.05).addScaledVector(face, -0.145);
-    this.scarf.step({
+    this.scarf?.step({
       neck: this.knot.clone().add(this.hip),
       forward: face,
       right: shoulderAxis,
@@ -343,7 +386,9 @@ class Athlete {
       head: this.head.point.clone().add(this.hip),
       hip: this.hip.clone().add(this.pelvis.point),
     });
-    this.draw(shoulderAxis, face, grounded, kick, charge);
+    this.exprFlash = flash;
+    this.exprFailed = failed;
+    this.draw(shoulderAxis, face, grounded, kick, charge, flash);
     this.ready = true;
     this.shadow.visible = !entry && this.hip.y - ground(p.x, p.z) < 6;
     if (this.shadow.visible) {
@@ -376,7 +421,7 @@ class Athlete {
     t.updateMatrix();
     const index = this.parts.count++;
     this.parts.setMatrixAt(index, t.matrix);
-    if (!this.ready) this.parts.setColorAt(index, new T.Color(color));
+    this.parts.setColorAt(index, new T.Color(color));
   }
 
   span(color, a, b, width, overlap = 0.052) {
@@ -384,47 +429,203 @@ class Athlete {
     this.oval(color, a.clone().lerp(b, 0.5), width, axis.length() * 0.5 + overlap, width, axis.normalize());
   }
 
-  draw(right, forward, grounded, kick, charge) {
+  // 굵은 쪽(w0)→얇은 쪽(w1)으로 좁아지는 스팬. 균일 굵기 막대 실루엣을 피한다.
+  tapered(color, a, b, w0, w1) {
+    this.span(color, a, a.clone().lerp(b, 0.58), w0, 0.035);
+    this.span(color, a.clone().lerp(b, 0.42), b, w1, 0.035);
+  }
+
+  draw(right, forward, grounded, kick, charge, flash = 0) {
     this.parts.position.copy(this.hip);
+    this.parts.scale.setScalar(this.scale);
     this.parts.count = 0;
     const c = this.chest.point,
       h = this.head.point,
       base = this.pelvis.point;
     const spine = c.clone().sub(base).normalize();
-    this.span(ivory, base, c, 0.2, 0.161);
-    this.oval(ivory, base, 0.163, 0.224, 0.163, right);
-    this.oval(ivory, c, 0.13, 0.274, 0.13, right);
-    this.oval(red, offset(c, spine, 0.045), 0.231, 0.105, 0.231, spine);
-    this.oval(red, this.knot, 0.109, 0.101, 0.105);
-    this.oval(ivory, h, 0.223, 0.232, 0.223);
-    for (const s of [-1, 1]) {
-      this.oval(ink, offset(h, forward, 0.211).addScaledVector(right, 0.068 * s), 0.022, 0.025, 0.021);
+    const belly = this.belly;
+    const waist = base.clone().lerp(c, 0.42);
+    // 몸통: 골반(바지) → 잘록한 허리 → 어깨. 상의/바지 경계에 액센트 벨트.
+    this.tapered(this.suit, offset(base, spine, 0.04), waist, 0.188 * belly, 0.163 * belly);
+    this.tapered(this.suit, waist, c, 0.163 * belly, 0.192 * belly);
+    this.oval(this.pants, offset(base, spine, 0.01), 0.158 * belly, 0.205 * belly, 0.158 * belly, right);
+    this.oval(this.suit, c, 0.148 * belly, 0.238 * belly, 0.148 * belly, right);
+    if (belly > 1.1)
+      this.oval(this.suit, offset(waist, forward, 0.1), 0.185, 0.2, 0.165, spine);
+    this.oval(this.accent, offset(base, spine, 0.15), 0.188 * belly, 0.034, 0.188 * belly, spine);
+    // 목 + 칼라(스카프 없는 NPC는 액센트 목둘레로 상의 경계를 읽히게)
+    this.span(this.skin, offset(c, spine, 0.1), offset(h, spine, -0.1), 0.074, 0.03);
+    this.oval(this.accent, offset(c, spine, 0.155), 0.148, 0.042, 0.148, spine);
+    if (this.hasScarf) this.oval(this.accent, this.knot, 0.095, 0.088, 0.092);
+    if (this.sack) {
+      this.oval(0xa9834f, offset(c, forward, -0.3).addScaledVector(spine, -0.05), 0.24, 0.3, 0.2, spine);
+      this.oval(0x96754a, offset(c, forward, -0.3).addScaledVector(spine, 0.28), 0.1, 0.12, 0.1, spine);
+    }
+    // 머리: 태권도 실측 r0.192·세로 0.92배(ry0.177) + 납작한 귀 r0.049
+    this.oval(this.skin, h, 0.192, 0.177, 0.192, spine);
+    for (const s of [-1, 1])
+      this.oval(
+        this.skin,
+        offset(h, right, 0.182 * s).addScaledVector(forward, -0.012).addScaledVector(spine, -0.018),
+        0.028, 0.049, 0.041, spine,
+      );
+    // 코·볼·입: 눈만 떠 있는 얼굴을 막는 최소 표정. 복면은 아래에서 가린다.
+    if (!this.mask) {
+      const nose = offset(h, forward, 0.182).addScaledVector(spine, -0.048);
+      this.oval(shade(this.skin, 0.88), nose, 0.023, 0.019, 0.021, spine);
+      for (const s of [-1, 1])
+        this.oval(
+          0xef8f6f,
+          offset(h, forward, 0.148).addScaledVector(right, 0.118 * s).addScaledVector(spine, -0.062),
+          0.034, 0.021, 0.02, spine,
+        );
+      const mouth = offset(h, forward, 0.172).addScaledVector(spine, -0.098);
+      if (this.exprFailed || (this.exprFlash || 0) > 0.08) {
+        this.oval(ink, mouth, 0.021, 0.026, 0.014, spine); // 놀란 O 입
+      } else {
+        const corner = (s) =>
+          mouth.clone().addScaledVector(right, 0.03 * s).addScaledVector(spine, 0.009);
+        const mid = mouth.clone().addScaledVector(spine, -0.004);
+        this.span(ink, corner(-1), mid, 0.0085, 0.002);
+        this.span(ink, mid, corner(1), 0.0085, 0.002);
+      }
+    }
+    // 눈: 표면 밖으로 튀어나온 흰자 + 먹 동공 (태권도 FighterEyes)
+    // 피격(flash): 양눈 찌그러짐, 강하면 한쪽 팝. KO(failed): X 눈.
+    const hit = Math.min(1, (this.exprFlash || 0) / 0.16);
+    const ko = !!this.exprFailed;
+    const drawEyes = () => {
+      for (const s of [-1, 1]) {
+        const pop = hit > 0.55 && s === 1 ? (hit - 0.55) / 0.45 : 0;
+        const squeeze = ko ? 0 : hit * (s === 1 && pop ? 0.25 : 1);
+        const w = 0.083 * (1 + 0.42 * pop - 0.1 * squeeze);
+        // 태권도 실측: 흰자 중심 앞 0.177·옆 0.081 — 머리(r0.192) 밖으로 튀어나온다.
+        const eyeC = offset(h, forward, 0.177 + 0.03 * pop)
+          .addScaledVector(right, 0.081 * s)
+          .addScaledVector(spine, 0.01);
+        this.oval(eyeWhite, eyeC, w, w * 1.06 * (1 - 0.55 * squeeze), w, spine);
+        if (ko) {
+          const c = offset(eyeC, forward, w * 0.82);
+          for (const d of [-1, 1])
+            this.span(
+              ink,
+              c.clone().addScaledVector(right, -0.045).addScaledVector(spine, 0.045 * d),
+              c.clone().addScaledVector(right, 0.045).addScaledVector(spine, -0.045 * d),
+              0.013, 0.004,
+            );
+        } else {
+          const pr = 0.023 * (1 - 0.35 * pop) * (1 - 0.3 * squeeze);
+          const pupil = offset(eyeC, forward, w * 0.78);
+          this.oval(ink, pupil, pr, pr * 1.1 * (1 - 0.44 * squeeze), pr, spine);
+          // 동공 하이라이트: 먹 동공이 평면 점으로 죽지 않게
+          this.oval(
+            eyeWhite,
+            offset(pupil, forward, pr * 0.82)
+              .addScaledVector(right, -0.008 * s)
+              .addScaledVector(spine, 0.009),
+            0.007, 0.007, 0.005, spine,
+          );
+        }
+      }
+    };
+    // 모자·머리는 머리(r0.192)에 붙는 크기만 쓴다. 머리보다 넓은 버섯형 금지.
+    if (this.mask) {
+      // 복면: 두건 캡 + 코·입을 가리는 하관 천, 눈은 그 위로 튀어나온다
+      this.oval(0x2e2e3a, offset(h, spine, 0.075).addScaledVector(forward, -0.035), 0.205, 0.135, 0.205, spine);
+      this.oval(0x23232e, offset(h, forward, 0.098).addScaledVector(spine, -0.078), 0.152, 0.102, 0.098, spine);
+      this.oval(0x23232e, offset(h, spine, 0.02).addScaledVector(forward, -0.19).addScaledVector(right, 0.09), 0.055, 0.055, 0.055);
+      drawEyes();
+    } else {
+      drawEyes();
+      if (this.hat === 'straw') {
+        // 밀짚: 얇은 챙 + 위로 좁아지는 크라운 + 액센트 띠
+        this.oval(0xe3c878, offset(h, spine, 0.125), 0.365, 0.026, 0.365, spine);
+        this.oval(0xd9b95c, offset(h, spine, 0.165), 0.198, 0.085, 0.198, spine);
+        this.oval(0xe3c878, offset(h, spine, 0.228), 0.152, 0.062, 0.152, spine);
+        this.oval(this.accent, offset(h, spine, 0.138), 0.204, 0.022, 0.204, spine);
+      } else if (this.hat === 'scarf') {
+        // 두건: 머리 곡선을 따르는 캡 + 옆 매듭 + 늘어진 꼬리
+        this.oval(this.accent, offset(h, spine, 0.075).addScaledVector(forward, -0.03), 0.203, 0.13, 0.203, spine);
+        const knot = offset(h, right, 0.175).addScaledVector(spine, 0.01).addScaledVector(forward, -0.07);
+        this.oval(shade(this.accent, 0.82), knot, 0.058, 0.058, 0.058);
+        this.tapered(
+          this.accent,
+          knot,
+          offset(h, right, 0.21).addScaledVector(spine, -0.24).addScaledVector(forward, -0.13),
+          0.052, 0.034,
+        );
+      } else if (this.hat === 'hair') {
+        // 쪽머리: 갈색 캡 + 뒤쪽 상투 + 옆머리 가닥
+        this.oval(0x4a3220, offset(h, spine, 0.08).addScaledVector(forward, -0.035), 0.2, 0.125, 0.2, spine);
+        this.oval(0x3d2919, offset(h, spine, 0.185).addScaledVector(forward, -0.125), 0.084, 0.08, 0.084, spine);
+        for (const s of [-1, 1])
+          this.tapered(
+            0x4a3220,
+            offset(h, right, 0.172 * s).addScaledVector(spine, 0.03).addScaledVector(forward, -0.01),
+            offset(h, right, 0.185 * s).addScaledVector(spine, -0.15).addScaledVector(forward, -0.03),
+            0.046, 0.032,
+          );
+      } else if (this.hat === 'cap') {
+        // 캡: 낮은 크라운 + 짧은 챙 + 단추
+        this.oval(0x3c4a3a, offset(h, spine, 0.085).addScaledVector(forward, -0.02), 0.203, 0.115, 0.203, spine);
+        this.oval(0x33402f, offset(h, forward, 0.205).addScaledVector(spine, 0.058), 0.142, 0.023, 0.148, spine);
+        this.oval(0x2c382a, offset(h, spine, 0.192).addScaledVector(forward, -0.02), 0.038, 0.03, 0.038, spine);
+      } else {
+        // 태권도 머리캡: 네이비 라테 프로파일(아래 넓고 위로 좁아짐) + 팀 밴드
+        this.oval(hairNavy, offset(h, spine, 0.092).addScaledVector(forward, -0.024), 0.198, 0.108, 0.198, spine);
+        this.oval(hairNavy, offset(h, spine, 0.148).addScaledVector(forward, -0.036), 0.168, 0.082, 0.168, spine);
+        this.oval(hairNavy, offset(h, spine, 0.188).addScaledVector(forward, -0.046), 0.128, 0.056, 0.128, spine);
+        this.oval(this.accent, offset(h, spine, 0.068).addScaledVector(forward, -0.02), 0.204, 0.024, 0.204, spine);
+      }
     }
     for (const leg of this.legs) {
       const a = leg.base.point,
         b = leg.hinge.point,
         d = leg.tip.point;
-      this.span(ivory, a, b, 0.114, 0.089);
-      this.oval(ivory, b, 0.091, 0.091, 0.091);
-      this.span(ivory, b, d, 0.093, 0.076);
-      const toe = offset(d, kick && leg.side === this.strikeSide ? kick : forward, 0.118);
+      // 다리 전체가 바지색(맨다리·흰 다리 금지), 허벅지→발목으로 테이퍼.
+      this.tapered(this.pants, a, b, 0.118, 0.098);
+      this.oval(this.pants, b, 0.09, 0.09, 0.09);
+      this.tapered(this.pants, b, d, 0.086, 0.064);
+      // 양말 띠 + 신발(본체+밝은 코+액센트 밑창). 차기 발은 밑창이 보인다.
+      this.span(ivory, b.clone().lerp(d, 0.84), d, 0.058, 0.02);
+      const toeDir = kick && leg.side === this.strikeSide ? kick : forward;
+      const toe = offset(d, toeDir, 0.125);
       if (!grounded && !kick) toe.y -= 0.074;
-      this.span(ivory, d, toe, 0.079, 0.075);
+      this.span(this.shoes, d, toe, 0.07, 0.055);
+      this.oval(shade(this.shoes, 1.35), toe, 0.066, 0.058, 0.066, spine);
+      const soleA = d.clone();
+      soleA.y -= 0.045;
+      const soleB = toe.clone();
+      soleB.y -= 0.045;
+      this.span(this.accent, soleA, soleB, 0.034, 0.04);
     }
     for (const arm of this.arms) {
       const a = arm.base.point,
         b = arm.hinge.point,
         d = arm.tip.point;
-      this.span(ivory, a, b, 0.09, 0.083);
-      this.oval(ivory, b, 0.077, 0.077, 0.077);
-      this.span(ivory, b, d, 0.08, 0.064);
-      this.oval(ivory, d, 0.078, 0.087, 0.078);
+      // 반소매: 윗팔은 상의+어두운 커프, 아래팔·손은 피부.
+      this.tapered(this.suit, a, b, 0.094, 0.08);
+      this.oval(shade(this.suit, 0.78), b, 0.079, 0.079, 0.079);
+      this.tapered(this.skin, b, d, 0.068, 0.056);
+      this.oval(this.skin, d, 0.072, 0.082, 0.072);
     }
     this.parts.instanceMatrix.needsUpdate = true;
-    this.parts.material.emissive.setRGB(0.32 * charge, 0.075 * charge, 0.01 * charge);
+    if (this.parts.instanceColor) this.parts.instanceColor.needsUpdate = true;
+    this.parts.material.emissive.setRGB(0.32 * charge + flash * 2.6, 0.075 * charge + flash * 0.9, 0.01 * charge + flash * 0.6);
+  }
+  setVisible(visible) {
+    this.parts.visible = visible;
+    this.shadow.visible = visible && this.shadow.visible;
+    if (this.scarf?.tail) this.scarf.mesh.visible = visible;
+  }
+  dispose(scene) {
+    scene.remove(this.parts, this.shadow);
+    this.parts.geometry.dispose();
+    this.parts.material.dispose();
+    if (this.scarf?.tail) scene.remove(this.scarf.mesh);
   }
 }
 
-export function createBody(scene) {
-  return new Athlete(scene);
+export function createBody(scene, options) {
+  return new Athlete(scene, options);
 }

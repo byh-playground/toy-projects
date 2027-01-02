@@ -252,7 +252,7 @@ export function createBird(scene) {
   let initialized = false,
     previousProgress = -1,
     beat = 0;
-  return function update({ dt, time, p, v, forward, right, hand, anchor, progress, ground }) {
+  return function update({ dt, time, p, v, forward, right, hand, anchor, progress, ground, perch = null, perchFlap = false }) {
     const flying = anchor && progress < 1;
     const speed = v.length();
     target
@@ -261,8 +261,28 @@ export function createBird(scene) {
       .addScaledVector(right, 4 + 1.6 * Math.sin(time * 0.6));
     target.y += 4.4 + 0.62 * Math.sin(time * 1.68);
     target.y = Math.max(ground(target.x, target.z) + 3, target.y);
-    if (!initialized || (!anchor && bird.position.distanceToSquared(target) > 300 ** 2))
-      bird.position.copy(target);
+    if (!initialized || (!anchor && !perch && bird.position.distanceToSquared(target) > 300 ** 2))
+      bird.position.copy(perch || target);
+    if (perch && !anchor) {
+      // 초입 연출: 주인공 옆 횃대에 앉아 지켜본다. 날아오르면 따라온다.
+      bird.position.lerp(perch, 1 - Math.exp(-dt * 10));
+      const face = Math.atan2(-(p.x - perch.x), -(p.z - perch.z));
+      const turnP = Math.atan2(Math.sin(face - bird.rotation.y), Math.cos(face - bird.rotation.y));
+      beat += dt * (perchFlap ? 11 : 1.6);
+      const flapP = perchFlap ? Math.sin(beat) * 0.75 : Math.sin(beat) * 0.05;
+      bird.rotation.set(0.32, bird.rotation.y + turnP * (1 - Math.exp(-dt * 6)), 0, 'YXZ');
+      bird.scale.setScalar(0.92);
+      for (const { mesh, side, trail } of wings) {
+        mesh.rotation.z = side * (perchFlap ? flapP : -0.52);
+        mesh.rotation.y = side * -0.85;
+        tip.set(2.43, 0.57, -0.25);
+        trail(mesh.localToWorld(tip), dt, false);
+      }
+      rope(hand, null, 0);
+      initialized = true;
+      previousProgress = -1;
+      return;
+    }
     if (anchor) {
       if (previousProgress < 0 || progress < previousProgress) launch.copy(bird.position);
       bird.position.lerpVectors(launch, anchor, progress);
