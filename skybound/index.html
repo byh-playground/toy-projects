@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang=ko>
+<meta charset=utf-8>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>바람결 · Skybound</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#79c8ed;color:white;font:600 14px system-ui,sans-serif;user-select:none;text-shadow:0 1px 6px #132f45a8}
+canvas{display:block}
+[hidden]{display:none!important}
+body>div,aside,footer,section,header{position:fixed;pointer-events:none;z-index:2;font-variant-numeric:tabular-nums}
+:root{--pad:clamp(18px,3vw,48px);--ink:#11252de0;--gold:#ffda77}
+header{left:var(--pad);top:var(--pad);width:clamp(160px,20vw,248px);filter:drop-shadow(0 2px 4px #13242b77)}
+#readout{display:flex;align-items:center;gap:6px;color:white;font-size:14px;line-height:21px}
+#hp{font-size:21px;font-weight:850}
+#maxHP{color:#fffb;white-space:pre}
+#heart{font-size:19px;color:#ff6453}
+#cost{font-size:13px;color:#fff1ad;margin-left:auto}
+#track{height:12px;background:#142930b8;border:2px solid #142930a6;border-radius:10px;position:relative;margin-top:6px;overflow:hidden}
+#track i{position:absolute;inset:0}
+#life{background:#ffe094}#reserve{background:linear-gradient(#ff8d70,#fb4e46)}
+.low #reserve{background:#ff322c}.low #hp{color:#ffbda7}
+#task{text-align:center;top:var(--pad);left:50%;transform:translateX(-50%);line-height:1.2}
+#task div{display:flex;align-items:center;gap:9px;background:var(--ink);border:1px solid #ffffff45;padding:9px 16px;border-radius:32px;box-shadow:0 3px 14px #10252d22}
+#task svg{width:17px;height:19px;fill:var(--gold)}
+#place{font-size:17px;letter-spacing:-.05em}
+#distance{color:var(--gold);font-size:15px;white-space:nowrap}
+#land{display:inline-block;background:var(--ink);padding:5px 12px;margin-top:6px;border-radius:15px}
+aside{right:var(--pad);top:var(--pad);text-align:right;font-size:12px;line-height:1.4}
+b{font-size:25px;margin-right:4px}
+#compass{right:var(--pad);bottom:var(--pad);text-align:center;filter:drop-shadow(0 2px 8px #10262d55)}
+#map{width:clamp(124px,14vw,176px);aspect-ratio:1;border-radius:50%}
+#goalCount{font-size:12px;padding:4px 10px;border-radius:12px;background:var(--ink);margin:-7px auto 0;position:relative;display:table}
+#waypoint{left:50%;top:50%;width:18px;height:18px;filter:drop-shadow(0 2px 3px #332109b0)}
+#waypoint:before{content:'';position:absolute;inset:0;border:3px solid #fff4cb;background:#e89f11cc;border-radius:4px;transform:rotate(45deg)}
+#waypoint:not(.edge):after{content:'';position:absolute;top:22px;height:16px;width:2px;left:8px;background:linear-gradient(#ffdf7c,transparent)}
+#waypoint.edge:before{background:var(--gold);border:none;border-radius:0;clip-path:polygon(50% 0,100% 100%,50% 73%,0 100%);transform:rotate(var(--turn))}
+
+#notice{left:50%;top:23%;transform:translateX(-50%);font-size:15px;background:var(--ink);padding:7px 15px;border-radius:24px;color:#ffe4a0;white-space:nowrap}
+#notice.arrival{color:#dcffcb}#notice.failure,#notice.damage{color:#ffbda7}
+#notice.failure{top:42%;font-size:19px;padding:12px 20px}
+#aim{left:50%;top:50%;width:7px;height:7px;transform:translate(-50%,-50%);background:white;border-radius:50%;box-shadow:0 0 3px #173036}
+#aim:after{content:"";position:absolute;inset:-12px;border-radius:50%;background:conic-gradient(#ffcc55 var(--power,0%),#ffffff55 0);mask:radial-gradient(transparent 55%,black 56%)}
+footer{left:var(--pad);bottom:var(--pad);display:flex;gap:14px;white-space:nowrap;font-size:12px;transition:opacity .4s}
+kbd{font:inherit;border:1px solid #fff7;border-radius:5px;padding:3px 6px;margin-right:5px;background:#142f4044}
+#brief{left:var(--pad);bottom:calc(var(--pad) + 55px);display:grid;justify-items:start;gap:6px}
+#brief strong{font-size:24px;letter-spacing:-.06em}
+#brief span{font-size:13px;color:#fff4da}
+#hint{margin-top:8px;padding:9px 18px;border-radius:24px;background:var(--gold);color:#213037;font-weight:850;text-shadow:none}
+body:after{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(#071f3550,transparent 21%,transparent 69%,#09233470);z-index:0}
+@media(max-width:850px){footer{display:grid;grid-template-columns:repeat(3,auto);row-gap:14px}#brief{bottom:112px}#place{font-size:14px}#cost{font-size:11px}}
+@media(max-width:620px){#task{top:80px}#map{width:100px}footer{grid-template-columns:repeat(2,auto)}#brief{bottom:144px}#notice{top:30%}}
+#flyTitle,#skip{opacity:0}body.tour #flyTitle{transition:opacity .25s}
+#flyTitle{bottom:12%;left:50%;transform:translateX(-50%);text-align:center;white-space:nowrap;filter:drop-shadow(0 2px 6px #07171d88)}
+#flyTitle small{color:var(--gold);font-size:13px;letter-spacing:.23em}
+#tourName{display:block;font-size:clamp(28px,4vw,52px);letter-spacing:-.05em;line-height:1.25;margin:4px 0}
+#skip{bottom:var(--pad);right:var(--pad);font-size:12px}
+body.tour #skip,body.destination #flyTitle{opacity:1}
+body.tour header,body.tour aside,body.tour #task,body.tour #aim,body.tour #waypoint,body.tour #compass,body.tour footer,body.destination #notice{display:none}
+body.tour:after{background:linear-gradient(#08192151,transparent 22%,transparent 54%,#091d2b9c)}
+</style>
+<section id="flyTitle"><small>다음 목적지</small><strong id="tourName"></strong><span id="tourInfo"></span></section>
+<div id="skip"><kbd>Space</kbd>건너뛰기</div>
+<header id="health">
+<div id="readout"><span id="heart">♥</span>체력 <span id="hp"></span><span id="maxHP"></span><span id="cost"></span></div>
+<div id="track"><i id="life"></i><i id="reserve"></i></div></header>
+<section id="task"><div><svg viewBox="0 0 18 20"><path d="M2 1h2v1Q7 0 11 2T18 2v10Q15 14 11 12T4 12v7H2Z"/></svg><strong id="place"></strong><span id="distance"></span></div><span id="land" hidden>마을 안에 착지하세요</span></section>
+<aside><b id="speed">0</b>km/h<div id="alt"></div></aside>
+<div id="waypoint"></div><div id="aim"></div>
+<div id="notice" hidden></div>
+<section id="compass"><canvas id="map" aria-label="목적지 지도"></canvas><div id="goalCount"></div></section>
+<section id="brief"><strong id="route">바람결</strong><span id="legInfo">지형을 불러오는 중…</span><span>깃발이 있는 마을에 착지하면 체력이 채워집니다.</span><div id="hint">불러오는 중…</div></section>
+<footer><span><kbd>WASD</kbd>걷기 5m당 1 · 공중 조절</span><span><kbd>Space</kbd>꾹 눌러 점프 3~20</span><span><kbd>좌클릭 · 드래그</kbd>발차기 10</span><span><kbd>우클릭 유지</kbd>스윙 5</span><span><kbd>R</kbd>재도전</span></footer>
+<script src="../shared/gamekit.js"></script>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<script type="module" src="main.js"></script>
+</html>
