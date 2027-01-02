@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang=ko>
 <meta charset=utf-8>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <link rel="icon" href="data:,">
 <title>바람결 · Skybound</title>
-<!-- cargo-combat-1: 짐 16종 + 습격 전투 -->
+<!-- skybound-prd-1: 짐 GLB + 초입 연출·모바일 터치·우체국 배달 + 대공 견제·거인 보스 -->
 <style>
 *{box-sizing:border-box}
-body{margin:0;overflow:hidden;background:#79c8ed;color:white;font:600 14px system-ui,sans-serif;user-select:none;text-shadow:0 1px 6px #132f45a8}
+html,body{height:100%;overscroll-behavior:none;touch-action:none}body{margin:0;overflow:hidden;position:fixed;inset:0;background:#79c8ed;color:white;font:600 14px system-ui,sans-serif;user-select:none;text-shadow:0 1px 6px #132f45a8}
 canvas{display:block}
 [hidden]{display:none!important}
 body>div,aside,footer,section,header{position:fixed;pointer-events:none;z-index:2;font-variant-numeric:tabular-nums}
@@ -42,6 +42,12 @@ b{font-size:25px;margin-right:4px}
 #waypoint:not(.edge):after{content:'';position:absolute;top:22px;height:16px;width:2px;left:8px;background:linear-gradient(#ffdf7c,transparent)}
 #waypoint.edge:before{background:var(--gold);border:none;border-radius:0;clip-path:polygon(50% 0,100% 100%,50% 73%,0 100%);transform:rotate(var(--turn))}
 
+#bossBar{left:50%;bottom:calc(var(--pad) + 26px);transform:translateX(-50%);width:min(520px,72vw);text-align:center}
+#bossBar .name{font-size:15px;letter-spacing:.14em;color:#ffe4a0;text-shadow:0 2px 8px #132f45}
+#bossTrack{height:13px;background:#142930c8;border:2px solid #ffffff55;border-radius:9px;overflow:hidden;margin-top:5px}
+#bossLife{height:100%;background:linear-gradient(90deg,#e84e3c,#f28a3c);width:100%;transition:width .18s}
+#aaWarn{left:50%;top:15%;transform:translateX(-50%);background:#8c1f16d9;border:2px solid #ffb03c;color:#ffe9c8;padding:8px 18px;border-radius:24px;font-size:15px;animation:aaBlink .32s infinite alternate}
+@keyframes aaBlink{from{opacity:.75}to{opacity:1}}
 #notice{left:50%;top:23%;transform:translateX(-50%);font-size:15px;background:var(--ink);padding:7px 15px;border-radius:24px;color:#ffe4a0;white-space:nowrap}
 #notice.arrival{color:#dcffcb}#notice.failure,#notice.damage{color:#ffbda7}
 #notice.failure{top:42%;font-size:19px;padding:12px 20px}
@@ -64,9 +70,38 @@ body:after{content:"";position:fixed;inset:0;pointer-events:none;background:line
 body.tour #skip,body.destination #flyTitle{opacity:1}
 body.tour header,body.tour #cargoInfo,body.tour aside,body.tour #task,body.tour #aim,body.tour #waypoint,body.tour #compass,body.tour footer,body.destination #notice{display:none}
 body.tour:after{background:linear-gradient(#08192151,transparent 22%,transparent 54%,#091d2b9c)}
+
+/* 초입 연출: HUD를 숨기고 장면만 보여준다 (무성) */
+body.intro header,body.intro #cargoInfo,body.intro aside,body.intro #task,body.intro #aim,body.intro #waypoint,body.intro #compass,body.intro footer,body.intro #notice,body.intro #brief span{display:none}
+body.intro #brief{bottom:calc(var(--pad) + 30px)}
+#skip{position:fixed;z-index:3;pointer-events:auto;background:var(--ink);border:1px solid #ffffff45;color:white;border-radius:20px;padding:9px 16px;font:inherit;cursor:pointer}
+body.intro #skip{opacity:1}
+/* 모바일 터치 조작 */
+#touchUI{display:none}
+body.touch #touchUI{display:block}
+body.touch footer{display:none}
+body.touch #skip kbd{display:none}
+body.touch #compass{bottom:auto;top:calc(var(--pad) + 52px)}
+body.touch #map{width:84px}
+body.touch #goalCount{font-size:10px}
+body.touch #skip{bottom:auto;top:calc(var(--pad) + 150px)}
+#touchUI button{position:fixed;z-index:3;pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent;border:2px solid #ffffff66;background:#11252d99;color:white;border-radius:50%;font:700 13px system-ui,sans-serif;text-shadow:0 1px 4px #0009;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0}
+#touchUI button small{font-size:10px;font-weight:600;color:#ffe4a0}
+#touchUI button.pressed{background:#ffda77cc;color:#213037;text-shadow:none}
+#touchUI button.pressed small{color:#5a4510}
+#btnJump{right:calc(18px + env(safe-area-inset-right));bottom:calc(26px + env(safe-area-inset-bottom));width:92px;height:92px;font-size:26px}
+#btnAttack{right:calc(122px + env(safe-area-inset-right));bottom:calc(38px + env(safe-area-inset-bottom));width:80px;height:80px;font-size:24px}
+#btnSwing{right:calc(34px + env(safe-area-inset-right));bottom:calc(132px + env(safe-area-inset-bottom));width:76px;height:76px;font-size:22px}
+#btnRetry{right:calc(126px + env(safe-area-inset-right));bottom:calc(132px + env(safe-area-inset-bottom));width:52px;height:52px;font-size:19px}
+#stickBase{position:fixed;z-index:3;pointer-events:auto;touch-action:none;left:calc(22px + env(safe-area-inset-left));bottom:calc(30px + env(safe-area-inset-bottom));width:128px;height:128px;border-radius:50%;border:2px solid #ffffff55;background:#11252d55}
+#stickBase.pressed{background:#11252d88}
+#stickKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;border-radius:50%;background:#ffffffc9;box-shadow:0 2px 10px #10262d66;transform:translate(-50%,-50%)}
+body.intro #touchUI{display:none}
+@media(max-width:620px){body.touch #task{top:112px}}
+@media(max-height:500px){#btnJump{width:76px;height:76px;bottom:16px}#btnAttack{width:68px;height:68px;right:104px;bottom:22px}#btnSwing{width:64px;height:64px;bottom:104px}#btnRetry{bottom:104px;right:108px}#stickBase{width:108px;height:108px;bottom:18px}}
 </style>
 <section id="flyTitle"><small>다음 목적지</small><strong id="tourName"></strong><span id="tourInfo"></span></section>
-<div id="skip"><kbd>Space</kbd>건너뛰기</div>
+<button id="skip" type="button"><kbd>Space</kbd>건너뛰기 ⏭</button>
 <header id="health">
 <div id="readout"><span id="heart">♥</span>체력 <span id="hp"></span><span id="maxHP"></span><span id="cost"></span></div>
 <div id="track"><i id="life"></i><i id="reserve"></i></div></header>
@@ -75,8 +110,17 @@ body.tour:after{background:linear-gradient(#08192151,transparent 22%,transparent
 <aside><b id="speed">0</b>km/h<div id="alt"></div></aside>
 <div id="waypoint"></div><div id="aim"></div>
 <div id="notice" hidden></div>
+<div id="aaWarn" hidden>대공 포격 예고 — 궤도를 바꾸세요</div>
+<section id="bossBar" hidden><div class="name">배고픈 거인</div><div id="bossTrack"><div id="bossLife"></div></div></section>
 <section id="compass"><canvas id="map" aria-label="목적지 지도"></canvas><div id="goalCount"></div></section>
-<section id="brief"><strong id="route">바람결</strong><span id="legInfo">지형을 불러오는 중…</span><span>짐을 들고 다음 마을로 날아가세요. 습격 중이면 남은 체력으로 도둑을 쫓아내야 배달이 완료됩니다.</span><div id="hint">불러오는 중…</div></section>
+<section id="brief"><strong id="route">바람결</strong><span id="legInfo">지형을 불러오는 중…</span><span>짐을 들고 다음 마을 우체국으로 날아가세요. 중간 경로 대공 포격을 피하고, 습격·거인 보스전에서는 남은 체력으로 싸워야 배달이 완료됩니다.</span><div id="hint">불러오는 중…</div></section>
+<div id="touchUI">
+<div id="stickBase" aria-label="이동 스틱"><div id="stickKnob"></div></div>
+<button id="btnAttack" type="button" aria-label="평타·발차기">✊<small>평타·발차기</small></button>
+<button id="btnSwing" type="button" aria-label="새 줄 스윙">🪢<small>꾹 스윙</small></button>
+<button id="btnJump" type="button" aria-label="점프">⤒<small>꾹 점프</small></button>
+<button id="btnRetry" type="button" aria-label="재도전">↻</button>
+</div>
 <footer><span><kbd>WASD</kbd>걷기 5m당 1 · 공중 조절</span><span><kbd>Space</kbd>꾹 눌러 점프 3~20</span><span><kbd>지상 좌클릭</kbd>짐 평타</span><span><kbd>공중 좌클릭 · 드래그</kbd>발차기 10</span><span><kbd>우클릭 유지</kbd>스윙 5</span><span><kbd>R</kbd>재도전</span></footer>
 <script src="../shared/gamekit.js"></script>
 <script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>

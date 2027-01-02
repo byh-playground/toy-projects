@@ -2,81 +2,145 @@ import * as T from 'three';
 import { buildCargoMesh, HeldCargo, scaleAt } from './cargo.js';
 import { floorAt, wallAt, regionAt } from './regions.js';
 import { buildings as valleyBuildings } from './valley.js';
+import { createBody } from './body.js';
+import { buildPostOffice } from './postoffice.js';
+import { Threats } from './threats.js';
 
 const V = T.Vector3;
 const up = new V(0, 1, 0);
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-// ---- 사람 캐릭터 (주민·도둑 공용, 색·소품으로 구분) ----
-function makePerson({ clothes, skin = 0xf2c49b, hat = null, mask = false, scale = 1, belly = 0, sack = false }) {
+// ---- 사람 캐릭터 ----
+// 주민·도둑은 유저(body.js)와 같은 래그돌 솔버(createBody)를 쓴다:
+// 색·모자·복면·자루만 다르고 죽으면 힘없이 쓰러진다(failed).
+// 대공 조준수(threats.js)는 같은 문법의 타원 몸통·둥근 머리·먹눈·
+// 붉은 스카프 밴드 makePerson을 쓴다. 도형 조합 사람 금지.
+const personOvalGeo = new T.SphereGeometry(1, 18, 12);
+function personOval(parent, material, x, y, z, rx, ry, rz) {
+  const mesh = new T.Mesh(personOvalGeo, material);
+  mesh.position.set(x, y, z);
+  mesh.scale.set(rx, ry, rz);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+function personSpan(parent, material, a, b, width) {
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  const mesh = new T.Mesh(personOvalGeo, material);
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.scale.set(width, len * 0.5 + width * 0.55, width);
+  mesh.quaternion.setFromUnitVectors(new V(0, 1, 0), dir.normalize());
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+function makePerson({ clothes, skin = 0xfff5da, hat = null, mask = false, scale = 1, belly = 0, sack = false }) {
   const g = new T.Group();
   const mats = [];
   const m = (color, opts = {}) => {
-    const material = new T.MeshStandardMaterial({ color, roughness: 0.82, ...opts });
+    const material = new T.MeshStandardMaterial({ color, roughness: 0.83, ...opts });
     mats.push(material);
     return material;
   };
-  const add = (parent, geo, material, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
-    const mesh = new T.Mesh(geo, material);
-    mesh.position.set(x, y, z);
-    mesh.rotation.set(rx, ry, rz);
-    mesh.scale.set(sx, sy, sz);
-    mesh.castShadow = true;
-    parent.add(mesh);
-    return mesh;
-  };
+  const ivory = m(skin);
   const cloth = m(clothes);
   const dark = m(new T.Color(clothes).multiplyScalar(0.62).getHex());
-  // 다리 (엉덩이 피벗)
+  const red = m(0xf31a21);
+  const ink = m(0x171729, { roughness: 0.5 });
+  const hipY = 0.92;
+  const chestY = 1.4;
+  const shoulderX = 0.24 + belly * 0.09;
+  // 다리: 엉덩이 피벗 → 무릎 볼 → 발가락 스팬 (유저 다리와 같은 비율)
   const legs = [-1, 1].map((s) => {
     const pivot = new T.Group();
-    pivot.position.set(s * 0.13, 0.62, 0);
+    pivot.position.set(s * 0.11, hipY, 0);
     g.add(pivot);
-    add(pivot, new T.CapsuleGeometry(0.085, 0.4, 4, 10), dark, 0, -0.26, 0);
-    add(pivot, new T.BoxGeometry(0.13, 0.08, 0.24), m(0x4a3626), 0, -0.56, 0.05);
+    const knee = new V(s * 0.015, -0.42, 0.02);
+    personSpan(pivot, ivory, new V(0, 0, 0), knee, 0.114);
+    personOval(pivot, ivory, knee.x, knee.y, knee.z, 0.091, 0.091, 0.091);
+    const shin = new T.Group();
+    shin.position.copy(knee);
+    shin.rotation.x = 0.1;
+    pivot.add(shin);
+    const ankle = new V(0, -0.4, -0.02);
+    personSpan(shin, ivory, new V(0, 0, 0), ankle, 0.093);
+    personSpan(shin, ivory, ankle, new V(0, -0.07, 0.15), 0.079);
+    pivot.userData.shin = shin;
     return pivot;
   });
-  // 몸통
-  add(g, new T.CapsuleGeometry(0.27 + belly * 0.1, 0.42, 6, 14), cloth, 0, 0.98, 0, 0, 0, 0, 1, 1, 0.82 + belly * 0.35);
-  add(g, new T.TorusGeometry(0.27 + belly * 0.08, 0.045, 8, 18), m(0x5d4326), 0, 0.78, 0, Math.PI / 2, 0, 0, 1, 1, 0.85);
+  // 몸통: 골반 타원 → 가슴 스팬 → 가슴 타원 → 붉은 스카프 밴드+매듭
+  personSpan(g, cloth, new V(0, hipY, 0), new V(0, chestY, 0.02), 0.2 + belly * 0.075);
+  personOval(g, dark, 0, hipY, 0, 0.175 + belly * 0.07, 0.23, 0.175 + belly * 0.07);
+  personOval(g, cloth, 0, chestY, 0.02, 0.2 + belly * 0.08, 0.28, 0.19 + belly * 0.07);
+  if (belly) personOval(g, cloth, 0, 1.12, 0.1, 0.3, 0.3, 0.27);
+  personOval(g, red, 0, chestY + 0.13, 0.03, 0.235 + belly * 0.05, 0.105, 0.225 + belly * 0.05);
+  personOval(g, red, 0.1, chestY + 0.1, 0.2, 0.1, 0.095, 0.1);
   if (sack) {
-    add(g, new T.SphereGeometry(0.3, 14, 10), m(0xa9834f, { roughness: 0.95 }), 0, 1.12, -0.34, 0.3, 0, 0, 0.95, 1.1, 0.8);
-    add(g, new T.CylinderGeometry(0.09, 0.14, 0.16, 10), m(0x96754a, { roughness: 0.95 }), 0, 1.46, -0.36, 0.4);
+    personOval(g, m(0xa9834f, { roughness: 0.95 }), 0, 1.14, -0.34, 0.29, 0.34, 0.25);
+    personOval(g, m(0x96754a, { roughness: 0.95 }), 0, 1.47, -0.36, 0.13, 0.13, 0.12);
   }
-  // 팔 (어깨 피벗)
+  // 팔: 어깨 피벗 → 팔꿈치 볼 → 손 타원
   const arms = [-1, 1].map((s) => {
     const pivot = new T.Group();
-    pivot.position.set(s * (0.32 + belly * 0.07), 1.24, 0);
+    pivot.position.set(s * shoulderX, chestY + 0.06, 0.01);
     g.add(pivot);
-    add(pivot, new T.CapsuleGeometry(0.075, 0.36, 4, 10), cloth, s * 0.03, -0.24, 0, 0, 0, s * 0.12);
-    add(pivot, new T.SphereGeometry(0.075, 12, 10), m(skin), s * 0.07, -0.5, 0);
+    const elbow = new V(s * 0.04, -0.31, 0.02);
+    personSpan(pivot, cloth, new V(0, 0, 0), elbow, 0.095);
+    personOval(pivot, ivory, elbow.x, elbow.y, elbow.z, 0.08, 0.08, 0.08);
+    const fore = new T.Group();
+    fore.position.copy(elbow);
+    fore.rotation.x = -0.32;
+    pivot.add(fore);
+    const handPos = new V(s * 0.02, -0.29, 0.03);
+    personSpan(fore, ivory, new V(0, 0, 0), handPos, 0.082);
+    personOval(fore, ivory, handPos.x, handPos.y, handPos.z, 0.08, 0.09, 0.08);
+    const hand = new T.Group();
+    hand.position.copy(handPos);
+    fore.add(hand);
+    pivot.userData.fore = fore;
+    pivot.userData.hand = hand;
     return pivot;
   });
-  // 머리
+  // 머리: 블룸 태권도 문법 — 세로 0.92 둥근 머리, 납작한 귀,
+  // 표면 밖으로 튀어나온 큰 흰자 + 먹 동공, 네이비 머리캡 + 밴드
   const head = new T.Group();
-  head.position.set(0, 1.58, 0);
+  head.position.set(0, 1.67, 0.03);
   g.add(head);
-  add(head, new T.SphereGeometry(0.27, 20, 16), m(skin, { roughness: 0.65 }), 0, 0, 0, 0, 0, 0, 0.94, 1, 0.96);
-  for (const s of [-1, 1]) add(head, new T.SphereGeometry(0.032, 10, 8), m(0x1c1c26), s * 0.095, 0.03, 0.245);
-  add(head, new T.SphereGeometry(0.045, 10, 8), m(skin), 0, -0.05, 0.26, 0, 0, 0, 0.8, 1, 0.8);
+  personOval(head, ivory, 0, 0, 0, 0.21, 0.193, 0.21);
+  for (const s of [-1, 1]) personOval(head, ivory, s * 0.198, -0.03, -0.03, 0.035, 0.052, 0.049);
+  const drawEyes = () => {
+    for (const s of [-1, 1]) {
+      personOval(head, m(0xfffaf1), s * 0.082, 0.008, 0.168, 0.083, 0.088, 0.083);
+      personOval(head, ink, s * 0.082, 0.008, 0.233, 0.024, 0.026, 0.024);
+    }
+  };
   if (mask) {
-    add(head, new T.BoxGeometry(0.5, 0.15, 0.34), m(0x23232e, { roughness: 0.9 }), 0, 0.045, 0.1);
-    for (const s of [-1, 1]) add(head, new T.SphereGeometry(0.034, 10, 8), m(0xf4f0e2), s * 0.095, 0.045, 0.27);
-    add(head, new T.SphereGeometry(0.28, 18, 12), m(0x2e2e3a, { roughness: 0.92 }), 0, 0.1, -0.02, -0.35, 0, 0, 0.98, 0.82, 0.98);
-    add(head, new T.SphereGeometry(0.09, 10, 8), m(0x2e2e3a), 0.16, 0.34, -0.1);
-  } else if (hat === 'straw') {
-    add(head, new T.CylinderGeometry(0.42, 0.44, 0.035, 22), m(0xe3c878, { roughness: 0.95 }), 0, 0.17, 0);
-    add(head, new T.ConeGeometry(0.24, 0.2, 18), m(0xd9b95c, { roughness: 0.95 }), 0, 0.27, 0);
-  } else if (hat === 'scarf') {
-    add(head, new T.SphereGeometry(0.285, 18, 12), m(clothes, { roughness: 0.9 }), 0, 0.07, -0.03, -0.3, 0, 0, 0.98, 0.9, 0.98);
-    add(head, new T.ConeGeometry(0.1, 0.3, 8), m(clothes), 0.2, -0.12, -0.16, 0.5, 0, -0.4);
-  } else if (hat === 'hair') {
-    add(head, new T.SphereGeometry(0.285, 18, 12), m(0x4a3220, { roughness: 0.92 }), 0, 0.09, -0.04, -0.42, 0, 0, 0.98, 0.88, 0.98);
-    add(head, new T.SphereGeometry(0.1, 10, 8), m(0x4a3220), 0, 0.3, -0.14);
-  } else if (hat === 'cap') {
-    add(head, new T.SphereGeometry(0.285, 18, 12), m(0x3c4a3a, { roughness: 0.9 }), 0, 0.08, -0.02, -0.25, 0, 0, 0.98, 0.85, 0.98);
-    add(head, new T.CylinderGeometry(0.2, 0.22, 0.03, 16), m(0x33402f), 0, 0.13, 0.3, 0.25, 0, 0, 1, 1, 1.4);
+    // 복면: 눈을 가로지르는 어두운 타원 밴드 + 후드 타원, 눈은 위로 튀어나온다
+    personOval(head, m(0x2e2e3a, { roughness: 0.92 }), 0, 0.1, -0.06, 0.24, 0.21, 0.235);
+    personOval(head, ink, 0, 0.03, 0.1, 0.235, 0.085, 0.17);
+    drawEyes();
+    personOval(head, m(0x2e2e3a), 0.15, 0.32, -0.1, 0.09, 0.09, 0.09);
+  } else {
+    drawEyes();
+    if (hat === 'straw') {
+      personOval(head, m(0xe3c878, { roughness: 0.95 }), 0, 0.16, 0, 0.43, 0.04, 0.43);
+      personOval(head, m(0xd9b95c, { roughness: 0.95 }), 0, 0.22, 0, 0.23, 0.15, 0.23);
+    } else if (hat === 'scarf') {
+      personOval(head, cloth, 0, 0.09, -0.05, 0.24, 0.2, 0.24);
+      personSpan(head, cloth, new V(0.18, -0.02, -0.16), new V(0.26, -0.34, -0.24), 0.075);
+    } else if (hat === 'hair') {
+      personOval(head, m(0x4a3220, { roughness: 0.92 }), 0, 0.1, -0.06, 0.24, 0.2, 0.24);
+      personOval(head, m(0x4a3220), 0, 0.3, -0.14, 0.1, 0.1, 0.1);
+    } else if (hat === 'cap') {
+      personOval(head, m(0x3c4a3a, { roughness: 0.9 }), 0, 0.1, -0.04, 0.24, 0.19, 0.24);
+      personOval(head, m(0x33402f), 0, 0.1, 0.28, 0.19, 0.035, 0.2);
+    } else {
+      personOval(head, m(0x192039), 0, 0.085, -0.014, 0.216, 0.145, 0.216);
+      personOval(head, m(0x192039), 0, 0.17, -0.014, 0.165, 0.09, 0.165);
+      personOval(head, red, 0, 0.088, -0.014, 0.224, 0.032, 0.224);
+    }
   }
   g.scale.setScalar(scale);
   const shadow = new T.Mesh(
@@ -86,7 +150,22 @@ function makePerson({ clothes, skin = 0xf2c49b, hat = null, mask = false, scale 
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.03;
   g.add(shadow);
-  return { group: g, armL: arms[0], armR: arms[1], legL: legs[0], legR: legs[1], head, mats, phase: Math.random() * 9 };
+  return {
+    group: g,
+    armL: arms[0],
+    armR: arms[1],
+    foreL: arms[0].userData.fore,
+    foreR: arms[1].userData.fore,
+    handL: arms[0].userData.hand,
+    handR: arms[1].userData.hand,
+    legL: legs[0],
+    legR: legs[1],
+    shinL: legs[0].userData.shin,
+    shinR: legs[1].userData.shin,
+    head,
+    mats,
+    phase: Math.random() * 9,
+  };
 }
 
 function animatePerson(p, dt, speed, { armRaise = 0, flail = 0, hop = 0, lean = 0 } = {}) {
@@ -111,7 +190,15 @@ function animatePerson(p, dt, speed, { armRaise = 0, flail = 0, hop = 0, lean = 
     p.armL.rotation.z = 0.14;
     p.armR.rotation.z = -0.14;
   }
-  p.group.children.forEach(() => {});
+  if (p.foreL && p.foreR) {
+    const bend = flail ? Math.sin(p.phase * 3.4) * 0.7 : armRaise ? -0.25 : -0.38 - swing * 0.35;
+    p.foreL.rotation.x = bend;
+    p.foreR.rotation.x = flail ? Math.cos(p.phase * 3.0) * 0.7 : bend;
+  }
+  if (p.shinL && p.shinR) {
+    p.shinL.rotation.x = 0.12 + Math.max(0, -Math.sin(p.phase)) * swing * 0.85;
+    p.shinR.rotation.x = 0.12 + Math.max(0, Math.sin(p.phase)) * swing * 0.85;
+  }
   p.bob = Math.abs(Math.cos(p.phase)) * 0.07 * clamp(speed / 5, 0, 1) + (hop ? Math.abs(Math.sin(p.phase * 1.6)) * 0.22 : 0);
   p.group.rotation.x = lean + clamp(speed / 22, 0, 0.28);
 }
@@ -122,7 +209,7 @@ const THIEF_TYPES = {
   thrower: { hp: 24, speed: 5.1, damage: 5, range: 15, windup: 0.5, recover: 1.7, knock: 4, scale: 0.94, clothes: 0x44523c },
 };
 const VILLAGER_CLOTHES = [0x2e8f86, 0xe2704e, 0xe3b13c, 0x8a7fd6, 0x5da653, 0x4e7fd6, 0xd65a8a];
-const SKINS = [0xf2c49b, 0xe0a878, 0xc98a5e, 0xf6d2ac];
+const SKINS = [0xfff5da, 0xfbeed2, 0xf6e3c2, 0xfff9e8];
 
 export class Combat {
   constructor(scene, journey, sfx) {
@@ -144,16 +231,72 @@ export class Combat {
     this.raidActive = false;
     this.flash = new T.PointLight(0xffc266, 0, 26, 1.6);
     scene.add(this.flash);
+    // 대공 견제 + 거인 보스 (PRD 7·8장)
+    this.threats = new Threats(scene, journey, sfx, {
+      makePerson,
+      animatePerson,
+      combat: this,
+    });
     this.syncVillages();
     this.held.setCargo(journey.cargo.id);
   }
   get remaining() {
-    return this.thieves.filter((t) => t.state !== 'flee' && t.state !== 'gone').length;
+    return this.thieves.filter((t) => t.state !== 'dead' && t.state !== 'gone').length;
   }
   get bodyAttack() {
     if (!this.attack) return null;
     const a = this.attack;
     return { kind: a.kind, t: clamp(a.t / a.dur, 0, 1), side: a.side, angle: a.angle };
+  }
+  // NPC 래그돌 한 스텝: 유저와 같은 솔버. 이동 속도는 위치 변화에서 구한다.
+  stepBody(actor, dt, { pose = null, attack = null, hop = 0 } = {}) {
+    if (dt <= 0) return;
+    actor.bodyVel = actor.bodyVel || new V();
+    actor.prevPos = actor.prevPos || actor.pos.clone();
+    const vel = actor.pos.clone().sub(actor.prevPos).divideScalar(dt);
+    actor.prevPos.copy(actor.pos);
+    actor.bodyVel.lerp(vel, Math.min(1, dt * 10));
+    const p = actor.pos.clone();
+    if (hop) p.y += Math.abs(Math.sin(this.time * 6 + (actor.seed || 0))) * 0.16;
+    actor.body.step({
+      p,
+      v: actor.bodyVel,
+      forward: new V(Math.sin(actor.yaw || 0), 0, Math.cos(actor.yaw || 0)),
+      grounded: actor.pos.y <= floorAt(actor.pos.x, actor.pos.z) + 0.08,
+      charge: 0,
+      kick: null,
+      anchor: null,
+      aim: null,
+      impact: 0,
+      dt: Math.min(dt, 1 / 30),
+      ground: floorAt,
+      failed: actor.state === 'dead',
+      pose,
+      attack,
+      flash: actor.flash || 0,
+    });
+  }
+  postOffice(villageId) {
+    return this.villages.get(villageId)?.post || null;
+  }
+  // 우체국 직원: 첫 주민. 죽었으면 살아 있는 다른 주민이 맡는다.
+  clerk(villageId) {
+    const entry = this.villages.get(villageId);
+    if (!entry) return null;
+    return entry.list.find((v) => v.clerk && v.state !== 'dead') || entry.list.find((v) => v.state !== 'dead') || null;
+  }
+  resolveColliders(f) {
+    for (const entry of this.villages.values()) {
+      const c = entry.post?.collider;
+      if (!c) continue;
+      const dx = f.p.x - c.x;
+      const dz = f.p.z - c.z;
+      const d = Math.hypot(dx, dz);
+      if (d < c.r && d > 0.01 && f.p.y < floorAt(c.x, c.z) + 4.6) {
+        f.p.x = c.x + (dx / d) * c.r;
+        f.p.z = c.z + (dz / d) * c.r;
+      }
+    }
   }
 
   // ---- 마을 주민 ----
@@ -188,32 +331,44 @@ export class Combat {
     const hides = this.hidePoints(village);
     const count = 6;
     const list = [];
+    // 우체국은 마을 공통 시설. 출발지 바람고개는 창고가 그 역할을 한다.
+    const post = village.id === 'origin' ? null : buildPostOffice(this.scene, village);
     for (let i = 0; i < count; i++) {
-      const person = makePerson({
-        clothes: VILLAGER_CLOTHES[i % VILLAGER_CLOTHES.length],
+      const clerk = i === 0 && !!post;
+      const body = createBody(this.scene, {
+        suit: clerk ? 0x397e81 : VILLAGER_CLOTHES[i % VILLAGER_CLOTHES.length],
+        accent: clerk ? 0xc14a36 : VILLAGER_CLOTHES[(i + 3) % VILLAGER_CLOTHES.length],
         skin: SKINS[i % SKINS.length],
-        hat: i % 3 === 0 ? 'straw' : i % 3 === 1 ? 'scarf' : 'hair',
+        hat: clerk ? 'cap' : i % 3 === 0 ? 'straw' : i % 3 === 1 ? 'scarf' : 'hair',
+        scarf: false,
         scale: rand(0.92, 1.05),
       });
       const a = (i / count) * Math.PI * 2 + rand(-0.4, 0.4);
       const r = rand(3.5, 10);
-      const spot = this.clearSpot(village.x + Math.cos(a) * r, village.z + Math.sin(a) * r);
+      const spot = clerk
+        ? { x: post.counter.x, z: post.counter.z }
+        : this.clearSpot(village.x + Math.cos(a) * r, village.z + Math.sin(a) * r);
       const pos = new V(spot.x, 0, spot.z);
       pos.y = floorAt(pos.x, pos.z);
-      person.group.position.copy(pos);
-      this.scene.add(person.group);
       list.push({
-        person,
+        body,
         pos,
+        vel: new V(),
         village,
         state: 'wander',
         target: pos.clone(),
         wait: rand(0, 3),
         hide: hides[i % hides.length],
         seed: Math.random() * 9,
+        yaw: rand(0, Math.PI * 2),
+        hp: 30,
+        flash: 0,
+        clerk,
+        poseOverride: null,
+        stageTarget: null,
       });
     }
-    const entry = { village, list };
+    const entry = { village, list, post };
     this.villages.set(village.id, entry);
     return entry;
   }
@@ -221,7 +376,8 @@ export class Combat {
     const keep = new Set([this.journey.leg.from.id, this.journey.leg.to.id]);
     for (const [id, entry] of this.villages) {
       if (keep.has(id)) continue;
-      for (const v of entry.list) this.scene.remove(v.person.group);
+      for (const v of entry.list) v.body.dispose(this.scene);
+      entry.post?.dispose();
       this.villages.delete(id);
     }
     this.ensureVillagers(this.journey.leg.from);
@@ -231,8 +387,9 @@ export class Combat {
     const entry = this.villages.get(villageId);
     if (!entry) return;
     for (const v of entry.list) {
+      if (v.state === 'dead') continue;
       v.state = state;
-      if (state !== 'hidden') v.person.group.visible = true;
+      if (state !== 'hidden') v.body.setVisible(true);
     }
   }
 
@@ -242,17 +399,20 @@ export class Combat {
     this.raidActive = true;
     kinds.forEach((kind, i) => {
       const def = THIEF_TYPES[kind];
-      const person = makePerson({
-        clothes: def.clothes,
+      const body = createBody(this.scene, {
+        suit: def.clothes,
+        accent: 0x23232e,
         skin: SKINS[i % SKINS.length],
         mask: kind !== 'thrower',
         hat: kind === 'thrower' ? 'cap' : null,
+        scarf: false,
         scale: def.scale,
-        belly: kind === 'brute' ? 1 : 0,
+        belly: kind === 'brute' ? 1.35 : 1,
         sack: kind !== 'brute',
       });
+      let club = null;
       if (kind === 'brute') {
-        const club = new T.Group();
+        club = new T.Group();
         const wood = new T.MeshStandardMaterial({ color: 0x7a5636, roughness: 0.85 });
         const handle = new T.Mesh(new T.CylinderGeometry(0.045, 0.06, 0.85, 10), wood);
         handle.position.y = -0.32;
@@ -260,24 +420,14 @@ export class Combat {
         head.position.y = -0.78;
         head.scale.set(1, 1.25, 1);
         club.add(handle, head);
-        club.position.set(0.07, -0.52, 0);
-        person.armR.add(club);
-      }
-      if (kind === 'thrower') {
-        const pouch = new T.Mesh(
-          new T.SphereGeometry(0.2, 12, 10),
-          new T.MeshStandardMaterial({ color: 0x8a7350, roughness: 0.95 }),
-        );
-        pouch.position.set(-0.36, 0.82, 0.08);
-        pouch.scale.set(1, 1.15, 1);
-        person.group.add(pouch);
+        club.scale.setScalar(def.scale);
+        this.scene.add(club);
       }
       const a = (i / kinds.length) * Math.PI * 2 + rand(-0.5, 0.5);
       const r = clamp(village.radius * 0.6, 15, 27);
       const spot = this.clearSpot(village.x + Math.cos(a) * r, village.z + Math.sin(a) * r);
       const pos = new V(spot.x, 0, spot.z);
       pos.y = floorAt(pos.x, pos.z);
-      person.group.position.copy(pos);
       // 체력 바
       const bar = new T.Group();
       const bg = new T.Mesh(
@@ -290,13 +440,12 @@ export class Combat {
       );
       fg.position.z = 0.01;
       bar.add(bg, fg);
-      bar.position.y = 2.15 * def.scale;
-      person.group.add(bar);
-      this.scene.add(person.group);
+      this.scene.add(bar);
       this.thieves.push({
         kind,
         def,
-        person,
+        body,
+        club,
         pos,
         vel: new V(),
         hp: def.hp,
@@ -310,27 +459,32 @@ export class Combat {
         bar,
         barFg: fg,
         yaw: 0,
+        seed: Math.random() * 9,
       });
     });
   }
   clearThieves() {
-    for (const t of this.thieves) this.scene.remove(t.person.group);
+    for (const t of this.thieves) {
+      t.body.dispose(this.scene);
+      this.scene.remove(t.bar);
+      if (t.club) this.scene.remove(t.club);
+    }
     this.thieves = [];
     this.raidActive = false;
   }
   damageThief(thief, damage, dir, knock, cargoId) {
-    if (thief.state === 'flee' || thief.state === 'gone') return;
+    if (thief.state === 'dead' || thief.state === 'gone') return;
     thief.hp -= damage;
     thief.flash = 0.14;
     const resist = thief.kind === 'brute' ? 0.42 : 1;
     thief.vel.addScaledVector(dir, knock * resist);
     thief.vel.y += knock * 0.16 * resist;
     if (thief.hp <= 0) {
-      thief.state = 'flee';
-      thief.timer = 7;
+      // 죽으면 래그돌로 쓰러진다. 남은 도둑이 없으면 승리 (update에서 확인)
+      thief.state = 'dead';
+      thief.bar.visible = false;
       this.sfx.grunt();
       this.dropSack(thief.pos);
-      // 남은 도둑이 없으면 승리 (update에서 확인)
     } else {
       thief.state = 'stunned';
       thief.timer = thief.kind === 'brute' ? 0.16 : 0.3;
@@ -338,6 +492,33 @@ export class Combat {
     }
     this.sfx.hit(cargoId);
     this.burst(thief.pos.clone().add(new V(0, 1.2 * thief.def.scale, 0)), [0xffe9a8, 0xffffff], 7, 3.2);
+  }
+  // 주민도 때리면 맞고, 죽으면 래그돌로 쓰러진다 (패널티는 미확정 근사: 없음).
+  damageVillager(v, damage, dir, knock, cargoId) {
+    if (v.state === 'dead' || v.state === 'hidden') return;
+    v.hp -= damage;
+    v.flash = 0.16;
+    v.vel.addScaledVector(dir, knock);
+    v.vel.y += knock * 0.18;
+    this.sfx.grunt();
+    this.sfx.hit(cargoId);
+    this.burst(v.pos.clone().add(new V(0, 1.2, 0)), [0xffe9a8, 0xffffff], 7, 3.2);
+    if (v.hp <= 0) {
+      v.state = 'dead';
+      v.poseOverride = null;
+      v.stageTarget = null;
+    } else if (v.state === 'wander' || v.state === 'receive') {
+      v.state = 'panic';
+      v.wait = 2.2;
+    }
+  }
+  // 범위 타격 대상: 도둑 + 주민 (자동 조준은 도둑만 본다)
+  hittables() {
+    const list = [];
+    for (const t of this.thieves) if (t.state !== 'dead' && t.state !== 'gone') list.push({ actor: t, thief: true });
+    for (const entry of this.villages.values())
+      for (const v of entry.list) if (v.state !== 'dead' && v.state !== 'hidden') list.push({ actor: v, thief: false });
+    return list;
   }
   dropSack(pos) {
     const sack = new T.Group();
@@ -358,7 +539,7 @@ export class Combat {
     this.shards.push({ mesh: sack, vel: new V(), spin: new V(), life: 6, rest: true, fade: true });
   }
   hurtPlayer(damage, dir, knock) {
-    if (this.invuln > 0 || this.journey.failed || this.journey.phase !== 'combat') return;
+    if (this.invuln > 0 || this.journey.failed || (this.journey.phase !== 'combat' && this.journey.phase !== 'boss')) return;
     this.invuln = 0.75;
     const f = this.journey.f;
     f.v.addScaledVector(dir, knock);
@@ -376,7 +557,7 @@ export class Combat {
   // ---- 평타 ----
   tryAttack() {
     const j = this.journey;
-    if (j.failed || j.phase === 'receiving' || this.cooldown > 0 || this.attack) return false;
+    if (j.failed || j.phase === 'deliver' || this.cooldown > 0 || this.attack) return false;
     const cargo = j.cargo;
     this.combo++;
     // 흔들기: 금화·종·풍선은 세 번째 콤보마다 흔들어 범위 타격 (모션 변주)
@@ -388,7 +569,7 @@ export class Combat {
     let best = Infinity;
     const reach = kind === 'throw' || kind === 'roll' ? 27 : cargo.range + 2.6;
     for (const t of this.thieves) {
-      if (t.state === 'flee' || t.state === 'gone') continue;
+      if (t.state === 'dead' || t.state === 'gone') continue;
       const d = t.pos.distanceTo(f.p);
       if (d > reach || d >= best) continue;
       const to = Math.atan2(t.pos.x - f.p.x, -(t.pos.z - f.p.z));
@@ -399,7 +580,13 @@ export class Combat {
       target = t;
       aimYaw = to;
     }
-    if (target && f.grounded) {
+    // 거인 보스전: 평타는 안 먹히지만 몸을 거인 쪽으로 돌려 보여준다.
+    if (!target && this.threats.bossActive && f.grounded) {
+      const bossPos = this.threats.boss.root;
+      if (Math.hypot(bossPos.x - f.p.x, bossPos.z - f.p.z) < 14)
+        aimYaw = Math.atan2(bossPos.x - f.p.x, -(bossPos.z - f.p.z));
+    }
+    if ((target || this.threats.bossActive) && f.grounded) {
       // 몸을 적 쪽으로 돌린다 (카메라도 함께, 작은 각도만)
       let diff = Math.atan2(Math.sin(aimYaw - f.yaw), Math.cos(aimYaw - f.yaw));
       f.yaw += clamp(diff, -0.85, 0.85);
@@ -485,12 +672,19 @@ export class Combat {
     const fwd = new V(Math.sin(a.yaw), 0, -Math.cos(a.yaw));
     this.sfx.swing(cargo.id);
     let hitAny = false;
-    for (const t of this.thieves) {
-      if (t.state === 'flee' || t.state === 'gone' || a.hitSet.has(t)) continue;
+    if (this.threats.bossActive) {
+      const bossPos = this.threats.boss.root;
+      if (Math.hypot(bossPos.x - f.p.x, bossPos.z - f.p.z) < cargo.range + 4.2) {
+        this.threats.plainAttackFeedback();
+        hitAny = true;
+      }
+    }
+    for (const { actor: t, thief } of this.hittables()) {
+      if (a.hitSet.has(t)) continue;
       const to = t.pos.clone().sub(f.p);
       const d = Math.hypot(to.x, to.z);
       const range = a.kind === 'shake' ? cargo.range * 0.92 : cargo.range;
-      if (d > range + 0.45 * t.def.scale) continue;
+      if (d > range + 0.45 * (t.def?.scale ?? 1)) continue;
       if (Math.abs(t.pos.y - f.p.y) > 2.6) continue;
       const angle = Math.acos(clamp(to.setY(0).normalize().dot(fwd), -1, 1));
       const arc = a.kind === 'slam' ? cargo.arc : a.kind === 'shake' ? Math.PI : cargo.arc;
@@ -498,7 +692,8 @@ export class Combat {
       a.hitSet.add(t);
       const dir = to.normalize();
       dir.y = 0.12;
-      this.damageThief(t, cargo.damage, dir.normalize(), cargo.knock, cargo.id);
+      if (thief) this.damageThief(t, cargo.damage, dir.normalize(), cargo.knock, cargo.id);
+      else this.damageVillager(t, cargo.damage, dir.normalize(), cargo.knock, cargo.id);
       hitAny = true;
     }
     if (a.kind === 'slam') {
@@ -517,7 +712,7 @@ export class Combat {
       ? this.held.group.position.clone().add(new V(0, 0.4, 0))
       : f.p.clone().add(new V(0, 1.55, 0)).addScaledVector(fwd, 0.5);
     let vel;
-    if (a.target && a.target.state !== 'flee') {
+    if (a.target && a.target.state !== 'dead') {
       const tp = a.target.pos.clone().add(new V(0, 1.05 * a.target.def.scale, 0));
       const dist = tp.distanceTo(origin);
       const speed = cargo.id === 'eggs' ? 27 : cargo.id === 'chicken' ? 19 : 23;
@@ -605,13 +800,13 @@ export class Combat {
       this.sfx.hit(cargo.id);
     }
     if (cargo.aoe) {
-      for (const t of this.thieves) {
-        if (t.state === 'flee' || t.state === 'gone') continue;
+      for (const { actor: t, thief } of this.hittables()) {
         const d = t.pos.distanceTo(at);
         if (d > cargo.aoe + 0.5) continue;
         const dir = t.pos.clone().sub(at).setY(0.15).normalize();
         const fall = 1 - (d / (cargo.aoe + 0.5)) * 0.45;
-        this.damageThief(t, Math.round(cargo.damage * fall), dir, cargo.knock * fall, cargo.id);
+        if (thief) this.damageThief(t, Math.round(cargo.damage * fall), dir, cargo.knock * fall, cargo.id);
+        else this.damageVillager(t, Math.round(cargo.damage * fall), dir, cargo.knock * fall, cargo.id);
       }
     }
   }
@@ -619,13 +814,19 @@ export class Combat {
   // ---- 이벤트 ----
   handleEvent(kind, data) {
     const j = this.journey;
+    this.threats.handleEvent(kind, data);
+    if (kind === 'boss') {
+      this.syncVillages();
+      this.setVillagerState(data.village.id, 'flee');
+    }
     if (kind === 'raid') {
       this.syncVillages();
       this.setVillagerState(data.village.id, 'flee');
       this.spawnThieves(data.kinds, data.village);
       this.sfx.grunt();
-    } else if (kind === 'receiving') {
-      this.setVillagerState(j.leg.to.id, 'receive');
+    } else if (kind === 'deliver') {
+      // 배달 연출은 delivery.js가 맡는다. 주민은 공터로 모인다.
+      this.setVillagerState(j.leg.to.id, 'gather');
       this.sfx.cheer();
     } else if (kind === 'delivered') {
       this.setVillagerState(j.leg.from.id, 'wander');
@@ -633,16 +834,16 @@ export class Combat {
       this.held.setCargo(j.cargo.id);
       this.sfx.pop();
     } else if (kind === 'defeat') {
-      for (const t of this.thieves) if (t.state !== 'gone') t.state = 'flee';
-      this.raidActive = false;
+      this.raidActive = false; // 패배 시 도둑은 그 자리에 남는다
     } else if (kind === 'restart' || kind === 'retry') {
       this.clearThieves();
       this.clearProjectiles();
       this.syncVillages();
       for (const entry of this.villages.values())
         for (const v of entry.list) {
+          if (v.state === 'dead') continue;
           v.state = 'wander';
-          v.person.group.visible = true;
+          v.body.setVisible(true);
         }
       this.held.setCargo(j.cargo.id);
     } else if (kind === 'chickenFlap') {
@@ -674,51 +875,92 @@ export class Combat {
     actor.yaw = Math.atan2(to.x, to.z);
     return d;
   }
+  // 넉백 물리 (주민·도둑 공용)
+  knockPhysics(actor, dt) {
+    if (actor.vel.lengthSq() <= 0.01 && actor.pos.y <= floorAt(actor.pos.x, actor.pos.z) + 0.02) return;
+    actor.vel.y -= 22 * dt;
+    const kx = actor.pos.x + actor.vel.x * dt;
+    const kz = actor.pos.z + actor.vel.z * dt;
+    if (!wallAt(kx, actor.pos.z, actor.pos.y)) actor.pos.x = kx;
+    else actor.vel.x = 0;
+    if (!wallAt(actor.pos.x, kz, actor.pos.y)) actor.pos.z = kz;
+    else actor.vel.z = 0;
+    actor.pos.y += actor.vel.y * dt;
+    const gy = floorAt(actor.pos.x, actor.pos.z);
+    if (actor.pos.y <= gy) {
+      actor.pos.y = gy;
+      actor.vel.y = 0;
+      actor.vel.x *= Math.exp(-7 * dt);
+      actor.vel.z *= Math.exp(-7 * dt);
+    } else {
+      actor.vel.x *= Math.exp(-0.6 * dt);
+      actor.vel.z *= Math.exp(-0.6 * dt);
+    }
+  }
   updateVillagers(dt) {
     const j = this.journey;
     for (const entry of this.villages.values()) {
       const isDestination = entry.village.id === j.leg.to.id;
       entry.list.forEach((v, i) => {
-        const p = v.person;
-        let speed = 0;
-        let opts = {};
+        v.flash = Math.max(0, v.flash - dt);
         if (v.state === 'hidden') {
-          p.group.visible = false;
+          v.body.setVisible(false);
           return;
         }
-        p.group.visible = true;
-        if (v.state === 'flee') {
+        v.body.setVisible(true);
+        this.knockPhysics(v, dt);
+        let pose = v.poseOverride;
+        let hop = 0;
+        if (v.state === 'dead') {
+          // 래그돌로 쓰러진 채 남는다
+        } else if (v.stageTarget) {
+          // 배달 연출이 지정한 자리로 이동 (직원·모인 주민)
+          const d = this.moveActor(v, dt, v.stageTarget, 4.4);
+          if (d <= 0.35 && v.stageFace) v.yaw = Math.atan2(v.stageFace.x - v.pos.x, v.stageFace.z - v.pos.z);
+        } else if (v.state === 'flee') {
           const d = this.moveActor(v, dt, new V(v.hide.x, 0, v.hide.z), 5.6);
-          speed = d > 0.4 ? 5.6 : 0;
-          opts = { flail: d > 0.4 ? 1 : 0, lean: 0.16 };
+          pose = d > 0.4 ? 'flail' : pose;
           if (d <= 0.45) v.state = 'hidden';
-        } else if (v.state === 'receive' && isDestination) {
-          const a = (i / entry.list.length) * Math.PI * 2 + 0.5;
-          const spot = j.f.p.clone().add(new V(Math.cos(a) * 2.6, 0, Math.sin(a) * 2.6));
-          const d = this.moveActor(v, dt, spot, 4.6);
-          speed = d > 0.5 ? 4.6 : 0;
-          if (d <= 0.6) {
+        } else if (v.state === 'panic') {
+          // 맞으면 비명을 지르며 도망간다
+          v.wait -= dt;
+          const away = v.pos.clone().sub(j.f.p).setY(0);
+          if (away.lengthSq() < 0.1) away.set(1, 0, 0);
+          this.moveActor(v, dt, v.pos.clone().addScaledVector(away.normalize(), 12), 5.8);
+          pose = 'flail';
+          if (v.wait <= 0) v.state = 'wander';
+        } else if (v.state === 'gather' && isDestination && entry.post) {
+          // 공터 반원형으로 모여 배달을 지켜본다
+          const { center, dir } = entry.post;
+          const side = new V(-dir.z, 0, dir.x);
+          const slot = (i - (entry.list.length - 1) / 2) * 1.7;
+          const spot = center.clone().addScaledVector(dir, 5.6).addScaledVector(side, slot + (v.clerk ? 3.4 : 0));
+          const d = this.moveActor(v, dt, spot, 4.2);
+          if (d <= 0.5) {
             v.yaw = Math.atan2(j.f.p.x - v.pos.x, j.f.p.z - v.pos.z);
-            opts = { armRaise: 1, hop: 1 };
+            pose = pose || 'wave';
+            hop = 1;
           }
         } else {
           v.wait -= dt;
-          const d = this.moveActor(v, dt, v.target, 1.7);
-          speed = d > 0.4 ? 1.7 : 0;
+          const home = v.clerk && entry.post ? entry.post.counter : null;
+          const target = home && v.pos.distanceTo(home) > 6 ? home : v.target;
+          const d = this.moveActor(v, dt, target, 1.7);
           if (d <= 0.4 && v.wait <= 0) {
             const a = Math.random() * Math.PI * 2;
             const r = rand(2.5, 11);
-            v.target.set(entry.village.x + Math.cos(a) * r, 0, entry.village.z + Math.sin(a) * r);
+            const cx = home ? home.x : entry.village.x;
+            const cz = home ? home.z : entry.village.z;
+            v.target.set(cx + Math.cos(a) * (home ? r * 0.35 : r), 0, cz + Math.sin(a) * (home ? r * 0.35 : r));
             if (wallAt(v.target.x, v.target.z, floorAt(v.target.x, v.target.z))) v.target.copy(v.pos);
             v.wait = rand(1.5, 5);
           }
         }
-        const groundY = floorAt(v.pos.x, v.pos.z);
-        v.pos.y += (groundY - v.pos.y) * Math.min(1, dt * 14);
-        animatePerson(p, dt, speed, opts);
-        p.group.position.set(v.pos.x, v.pos.y + (p.bob || 0), v.pos.z);
-        const turn = Math.atan2(Math.sin((v.yaw || 0) - p.group.rotation.y), Math.cos((v.yaw || 0) - p.group.rotation.y));
-        p.group.rotation.y += turn * Math.min(1, dt * 9);
+        if (v.vel.y === 0 && v.state !== 'dead') {
+          const groundY = floorAt(v.pos.x, v.pos.z);
+          v.pos.y += (groundY - v.pos.y) * Math.min(1, dt * 14);
+        }
+        this.stepBody(v, dt, { pose, hop });
       });
     }
   }
@@ -728,73 +970,38 @@ export class Combat {
     const village = j.leg.to;
     for (const t of this.thieves) {
       if (t.state === 'gone') continue;
-      const p = t.person;
-      let speed = 0;
-      let opts = {};
+      let pose = null;
+      let attackPose = null;
       t.flash = Math.max(0, t.flash - dt);
-      for (const material of p.mats) material.emissive?.setRGB(t.flash * 3.2, t.flash * 1.1, t.flash * 0.7);
       t.cooldown -= dt;
       const toPlayer = f.p.clone().sub(t.pos).setY(0);
       const distPlayer = toPlayer.length();
       const playerNearVillage = Math.hypot(f.p.x - village.x, f.p.z - village.z) < village.radius + 26;
-      // 넉백 물리
-      if (t.vel.lengthSq() > 0.01 || t.pos.y > floorAt(t.pos.x, t.pos.z) + 0.02) {
-        t.vel.y -= 22 * dt;
-        const kx = t.pos.x + t.vel.x * dt;
-        const kz = t.pos.z + t.vel.z * dt;
-        if (!wallAt(kx, t.pos.z, t.pos.y)) t.pos.x = kx;
-        else t.vel.x = 0;
-        if (!wallAt(t.pos.x, kz, t.pos.y)) t.pos.z = kz;
-        else t.vel.z = 0;
-        t.pos.y += t.vel.y * dt;
-        const gy = floorAt(t.pos.x, t.pos.z);
-        if (t.pos.y <= gy) {
-          t.pos.y = gy;
-          t.vel.y = 0;
-          t.vel.x *= Math.exp(-7 * dt);
-          t.vel.z *= Math.exp(-7 * dt);
-        } else {
-          t.vel.x *= Math.exp(-0.6 * dt);
-          t.vel.z *= Math.exp(-0.6 * dt);
-        }
-      }
-      if (t.state === 'flee') {
-        t.timer -= dt;
-        const away = t.pos.clone().sub(new V(village.x, 0, village.z)).setY(0);
-        if (away.lengthSq() < 1) away.set(1, 0, 0);
-        const dest = t.pos.clone().addScaledVector(away.normalize(), 30);
-        this.moveActor(t, dt, dest, t.def.speed * 1.35);
-        speed = t.def.speed * 1.35;
-        opts = { flail: 1, lean: 0.2 };
-        if (t.timer <= 0 || Math.hypot(t.pos.x - village.x, t.pos.z - village.z) > 85) {
-          t.state = 'gone';
-          p.group.visible = false;
-          continue;
-        }
+      this.knockPhysics(t, dt);
+      if (t.state === 'dead') {
+        // 래그돌 시체로 남는다
       } else if (t.blind > 0) {
         t.blind -= dt;
         const dest = t.pos.clone().add(new V(Math.sin(this.time * 2.3 + t.pos.x), 0, Math.cos(this.time * 1.9 + t.pos.z)).multiplyScalar(6));
         this.moveActor(t, dt, dest, 2.2);
-        speed = 2.2;
-        opts = { flail: 1 };
+        pose = 'flail';
         if (t.blind <= 0) t.state = 'chase';
       } else if (t.state === 'stunned') {
         t.timer -= dt;
-        opts = { lean: -0.18 };
+
         if (t.timer <= 0) t.state = 'chase';
       } else if (t.state === 'enter') {
         // 먼저 주민을 위협하며 마을 안으로 들어온다.
         t.timer -= dt;
         const dest = new V(village.x + Math.sin(t.pos.x) * 5, 0, village.z + Math.cos(t.pos.z) * 5);
         this.moveActor(t, dt, dest, t.def.speed);
-        speed = t.def.speed;
-        opts = { armRaise: t.kind === 'brute' ? 1 : 0 };
+        pose = t.kind === 'brute' ? 'wave' : null;
         if (t.timer <= 0) t.state = 'chase';
       } else if (j.phase === 'combat' && playerNearVillage && !j.failed) {
         if (t.kind === 'thrower') {
           if (t.state === 'windup') {
             t.timer -= dt;
-            opts = { armRaise: 1 };
+            pose = 'reach';
             t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
             if (t.timer <= 0) {
               this.throwRock(t);
@@ -804,15 +1011,12 @@ export class Combat {
           } else if (distPlayer < 8.5) {
             const dest = t.pos.clone().addScaledVector(toPlayer.normalize(), -14);
             this.moveActor(t, dt, dest, t.def.speed);
-            speed = t.def.speed;
           } else if (distPlayer > 18) {
             this.moveActor(t, dt, f.p, t.def.speed * 0.85);
-            speed = t.def.speed * 0.85;
           } else {
             t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
             const strafe = new V(-toPlayer.z, 0, toPlayer.x).normalize().multiplyScalar(Math.sin(this.time * 0.9 + t.pos.x) * 5);
             this.moveActor(t, dt, t.pos.clone().add(strafe), 1.6);
-            speed = 1.6;
             if (t.cooldown <= 0 && Math.abs(f.p.y - t.pos.y) < 7) {
               t.state = 'windup';
               t.timer = t.def.windup;
@@ -820,8 +1024,7 @@ export class Combat {
           }
         } else if (t.state === 'windup') {
           t.timer -= dt;
-          opts = { lean: -0.22 };
-          p.armR.rotation.x = -2.9;
+          attackPose = { kind: 'swing', t: 0.12, side: 1, angle: 1.9 };
           t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
           if (t.timer <= 0) {
             t.state = 'recover';
@@ -835,8 +1038,7 @@ export class Combat {
           }
         } else if (t.state === 'recover') {
           t.timer -= dt;
-          opts = { lean: 0.24 };
-          p.armR.rotation.x = 0.9;
+          attackPose = { kind: 'swing', t: 0.85, side: 1, angle: -1.2 };
           if (t.timer <= 0) {
             t.state = 'chase';
             t.cooldown = rand(0.25, 0.8);
@@ -845,7 +1047,6 @@ export class Combat {
           // chase
           if (distPlayer > t.def.range) {
             this.moveActor(t, dt, f.p, t.def.speed);
-            speed = t.def.speed;
           } else {
             t.yaw = Math.atan2(toPlayer.x, toPlayer.z);
             if (t.cooldown <= 0 && Math.abs(f.p.y - t.pos.y) < 2.4) {
@@ -859,7 +1060,6 @@ export class Combat {
         // 유저가 마을 밖에 있으면 마을을 점거하며 어슬렁거린다.
         const dest = new V(village.x + Math.sin(this.time * 0.4 + t.pos.x * 0.1) * 7, 0, village.z + Math.cos(this.time * 0.33 + t.pos.z * 0.1) * 7);
         const d = this.moveActor(t, dt, dest, 1.8);
-        speed = d > 1 ? 1.8 : 0;
       }
       // 유저와 겹침 방지
       if (distPlayer < 0.85 && Math.abs(f.p.y - t.pos.y) < 2) {
@@ -868,16 +1068,16 @@ export class Combat {
         t.pos.z += push.z;
       }
       const groundY = floorAt(t.pos.x, t.pos.z);
-      if (t.vel.y === 0) t.pos.y += (groundY - t.pos.y) * Math.min(1, dt * 16);
-      animatePerson(p, dt, speed, opts);
-      if (t.state === 'windup' && t.kind !== 'thrower') p.armR.rotation.x = -2.9;
-      if (t.state === 'recover') p.armR.rotation.x = 0.9;
-      p.group.position.set(t.pos.x, t.pos.y + (p.bob || 0), t.pos.z);
-      const turn = Math.atan2(Math.sin((t.yaw || 0) - p.group.rotation.y), Math.cos((t.yaw || 0) - p.group.rotation.y));
-      p.group.rotation.y += turn * Math.min(1, dt * 10);
+      if (t.vel.y === 0 && t.state !== 'dead') t.pos.y += (groundY - t.pos.y) * Math.min(1, dt * 16);
+      this.stepBody(t, dt, { pose, attack: attackPose });
+      if (t.club) {
+        t.club.position.copy(t.body.hand);
+        t.club.rotation.set(0.4, t.yaw, 0.3);
+      }
       // 체력 바
       const ratio = clamp(t.hp / t.maxHp, 0, 1);
-      t.bar.visible = t.state !== 'flee' && ratio < 1;
+      t.bar.visible = t.state !== 'dead' && ratio < 1;
+      t.bar.position.set(t.pos.x, t.pos.y + 2.15 * t.def.scale, t.pos.z);
       t.barFg.scale.x = Math.max(0.001, ratio);
       t.barFg.position.x = -(1 - ratio) * 0.45;
       t.bar.quaternion.copy(camera.quaternion);
@@ -923,7 +1123,7 @@ export class Combat {
       if (p.state === 'stuck') {
         // 닭이 얼굴에 붙어 퍼덕인다.
         const t = p.stuckTo;
-        if (!t || t.blind <= 0 || t.state === 'flee') {
+        if (!t || t.blind <= 0 || t.state === 'dead') {
           p.state = 'fly';
           p.vel.set(rand(-2, 2), 6, rand(-2, 2));
           p.life = Math.min(p.life, 1.1);
@@ -952,12 +1152,13 @@ export class Combat {
         }
         const decel = Math.max(0, speed - 3.6 * dt);
         if (speed > 0) p.vel.multiplyScalar(decel / speed);
-        for (const t of this.thieves) {
-          if (t.state === 'flee' || t.state === 'gone' || p.hitSet.has(t)) continue;
-          if (t.pos.distanceTo(p.mesh.position) < 0.95 * t.def.scale && decel > 2.5) {
+        for (const { actor: t, thief } of this.hittables()) {
+          if (p.hitSet.has(t)) continue;
+          if (t.pos.distanceTo(p.mesh.position) < 0.95 * (t.def?.scale ?? 1) && decel > 2.5) {
             p.hitSet.add(t);
             const dir = p.vel.clone().setY(0.12).normalize();
-            this.damageThief(t, p.cargo.damage, dir, p.cargo.knock * clamp(decel / 14, 0.45, 1), 'bowling');
+            if (thief) this.damageThief(t, p.cargo.damage, dir, p.cargo.knock * clamp(decel / 14, 0.45, 1), 'bowling');
+            else this.damageVillager(t, p.cargo.damage, dir, p.cargo.knock * clamp(decel / 14, 0.45, 1), 'bowling');
             p.vel.multiplyScalar(0.72);
           }
         }
@@ -984,11 +1185,21 @@ export class Combat {
             remove = true;
           }
         } else {
-          for (const t of this.thieves) {
-            if (t.state === 'flee' || t.state === 'gone') continue;
-            const center = t.pos.clone().add(new V(0, 1.05 * t.def.scale, 0));
-            if (pos.distanceTo(center) > 0.92 * t.def.scale) continue;
-            if (p.cargo.id === 'chicken') {
+          for (const { actor: t, thief } of this.hittables()) {
+            const scale = t.def?.scale ?? 1;
+            const center = t.pos.clone().add(new V(0, 1.05 * scale, 0));
+            if (pos.distanceTo(center) > 0.92 * scale) continue;
+            if (!thief && p.cargo.id !== 'bowling') {
+              if (p.cargo.id === 'chicken') {
+                this.sfx.cluck(true);
+                this.damageVillager(t, p.cargo.damage, p.vel.clone().setY(0.1).normalize(), p.cargo.knock, 'chicken');
+                p.state = 'rest';
+                p.life = Math.min(p.life, 2.2);
+              } else {
+                this.breakProjectile(p, pos.clone());
+                remove = true;
+              }
+            } else if (p.cargo.id === 'chicken') {
               t.blind = p.cargo.blind;
               t.state = 'blind';
               p.state = 'stuck';
@@ -996,8 +1207,8 @@ export class Combat {
               p.life = Math.max(p.life, p.cargo.blind + 1.4);
               this.sfx.cluck(true);
               this.damageThief(t, p.cargo.damage, p.vel.clone().setY(0.1).normalize(), p.cargo.knock, 'chicken');
-              t.state = t.hp > 0 ? 'blind' : 'flee';
-              if (t.state === 'flee') p.state = 'fly';
+              t.state = t.hp > 0 ? 'blind' : 'dead';
+              if (t.state === 'dead') p.state = 'fly';
             } else if (p.cargo.id === 'bowling') {
               p.state = 'roll';
               p.vel.y = 0;
@@ -1080,9 +1291,12 @@ export class Combat {
       this.updateThieves(dt, camera);
       this.updateProjectiles(dt);
       this.updateShards(dt);
+      this.threats.update(dt);
     }
     const j = this.journey;
     this.held.setCargo(j.cargo.id);
+    // 배달 연출(delivery.js)이 건네기 위치를 지정한다
+    const handover = this.handover || null;
     this.held.update(dt, {
       hand: body.leftHand,
       player: j.f.p,
@@ -1096,6 +1310,7 @@ export class Combat {
       attackKind: this.attack?.kind,
       roll: this.attack ? this.attack.side * 0.5 : 0.25,
       scale: scaleAt(j.cargo, j.cargoAge),
+      handover,
     });
   }
 }

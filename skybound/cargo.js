@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
 
 // 바람결 짐 16종 (PRD 3.3). 수치는 근사: 질량 배율이 비행 체감을 바꾸고,
 // 평타는 모션 안에서 범위·속도·넉백·데미지만 다르다.
@@ -161,7 +162,43 @@ const torus = (r, t, s = 20) => new T.TorusGeometry(r, t, 10, s);
 
 // 짐 메시: 그립(손잡이)이 원점, 본체는 +Y 방향. 들고 있는 자세와 휘두르기는
 // HeldCargo가 방향 벡터로 정한다.
+// 본 모델은 Blender로 만든 GLB(skybound/models/, 원본 스크립트
+// tools/blender/cargo_models.py)다. 아래 절차 빌더는 GLB 로드 실패 시 폴백.
+const glbTemplates = new Map();
+export function cargoModelsLoaded() {
+  return glbTemplates.size;
+}
+export async function preloadCargoModels() {
+  if (typeof document === 'undefined') return 0;
+  const loader = new GLTFLoader();
+  const ids = [...CARGO.map((c) => c.id), 'egg'];
+  await Promise.allSettled(
+    ids.map(async (id) => {
+      const gltf = await loader.loadAsync('models/' + id + '.glb');
+      gltf.scene.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      glbTemplates.set(id, gltf.scene);
+    }),
+  );
+  if (glbTemplates.size < ids.length)
+    console.warn('짐 GLB 일부 로드 실패, 절차 메시 폴백:', ids.length - glbTemplates.size);
+  return glbTemplates.size;
+}
 export function buildCargoMesh(id) {
+  const template = glbTemplates.get(id);
+  if (template) {
+    const mesh = template.clone(true);
+    mesh.userData.id = id;
+    mesh.userData.glb = true;
+    return mesh;
+  }
+  return buildCargoMeshProcedural(id);
+}
+function buildCargoMeshProcedural(id) {
   const g = new T.Group();
   g.userData.id = id;
   switch (id) {
@@ -379,6 +416,7 @@ export class HeldCargo {
     this.mesh = null;
     this.pop = 0;
     this.hidden = 0;
+    this.introHidden = false; // 초입 연출에서 집어 들기 전까지 숨김
     this.flap = 0;
     this.sway = new T.Vector3();
     this.swayVel = new T.Vector3();
@@ -409,6 +447,9 @@ export class HeldCargo {
     this.id = id;
     this.mesh = buildCargoMesh(id);
     this.group.add(this.mesh);
+    const wl = this.mesh.getObjectByName('wingL');
+    const wr = this.mesh.getObjectByName('wingR');
+    this.wingBase = { l: wl ? wl.rotation.z : 0, r: wr ? wr.rotation.z : 0 };
     this.pop = 1;
     this.sway.set(0, 0, 0);
     this.swayVel.set(0, 0, 0);
@@ -426,7 +467,7 @@ export class HeldCargo {
     if (!this.mesh) return;
     this.pop = Math.max(0, this.pop - dt * 3.2);
     this.hidden = Math.max(0, this.hidden - dt);
-    this.group.visible = this.hidden <= 0;
+    this.group.visible = this.hidden <= 0 && !this.introHidden;
     this.rope.visible = this.knot.visible = this.group.visible && this.sling;
     if (!this.group.visible) return;
     const t = pose.time;
@@ -439,8 +480,8 @@ export class HeldCargo {
       const a = this.flap > 0 ? Math.sin(t * 42) * 0.95 : Math.sin(t * 2.4) * 0.08;
       const wl = this.mesh.getObjectByName('wingL');
       const wr = this.mesh.getObjectByName('wingR');
-      if (wl) wl.rotation.z = -0.5 - a;
-      if (wr) wr.rotation.z = 0.5 + a;
+      if (wl) wl.rotation.z = this.wingBase.l - a;
+      if (wr) wr.rotation.z = this.wingBase.r + a;
     }
     if (this.id === 'balloons') this.mesh.rotation.z = Math.sin(t * 1.4) * 0.07;
   }
@@ -461,6 +502,8 @@ export class HeldCargo {
           .normalize();
     }
     this.group.position.copy(pose.hand);
+    // 수령 연출: 짐이 주민 손 쪽으로 건네진다
+    if (pose.handover) this.group.position.lerp(pose.handover.target, pose.handover.t);
     if (this.id === 'chicken' || this.id === 'eggs')
       this.group.position.addScaledVector(pose.right, -0.2).y += 0.04;
     if (this.id === 'balloons' && !pose.attackDir) this.group.position.y += Math.sin(t * 1.7) * 0.06;

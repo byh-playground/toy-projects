@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { Flight } from '../skybound/flight.js';
 import { Journey, raidChance, raidComposition } from '../skybound/journey.js';
@@ -69,11 +69,11 @@ const arrive = (j) => {
   assert.equal(j.phase, 'combat');
   assert.equal(j.hp, 23);
   assert.ok(j.raid.kinds.length >= 2);
-  // 이기면 주민 수령 후 배달 완료 +1, 그때 리필
+  // 이기면 우체국 배달 연출 후 완료 +1, 그때 리필 (연출 종료=finishDelivery)
   j.winRaid();
-  assert.equal(j.phase, 'receiving');
+  assert.equal(j.phase, 'deliver');
   assert.equal(j.hp, 23);
-  run(j, 260);
+  j.finishDelivery();
   assert.equal(j.score, 1);
   assert.equal(j.phase, 'travel');
   assert.equal(j.hp, j.leg.budget);
@@ -82,6 +82,7 @@ const arrive = (j) => {
 {
   const j = make(() => 0);
   j.score = 4;
+  j.hp = 10; // 거인 보스 문턱(15) 아래라 습격이 걸린다
   arrive(j);
   assert.equal(j.phase, 'combat');
   j.hurt(999);
@@ -92,14 +93,14 @@ const arrive = (j) => {
   assert.equal(j.hp, j.leg.budget);
   assert.equal(j.cargo.id, 'pan');
 }
-// 습격 없음: 주민 수령 뒤 완료
+// 습격 없음: 우체국 배달 연출 뒤 완료
 {
   const j = make(() => 0.99);
   j.hp = 17;
   arrive(j);
-  assert.equal(j.phase, 'receiving');
+  assert.equal(j.phase, 'deliver');
   assert.equal(j.hp, 17);
-  run(j, 260);
+  j.finishDelivery();
   assert.equal(j.score, 1);
   assert.equal(j.hp, j.leg.budget);
 }
@@ -165,4 +166,26 @@ const arrive = (j) => {
   assert.ok(flapped);
   assert.ok(j.f.v.y > before + 5);
 }
-console.log('Verified 16 cargo definitions, carry modes, raid/receiving/defeat flow, egg/balloon/chicken/mass physics');
+console.log('Verified 16 cargo definitions, carry modes, raid/deliver/defeat flow, egg/balloon/chicken/mass physics');
+
+// Blender GLB 모델 16종 + 달걀: 헤더·노드·용량 검사
+{
+  let total = 0;
+  for (const id of [...CARGO.map((c) => c.id), 'egg']) {
+    const path = 'skybound/models/' + id + '.glb';
+    const buf = await readFile(path);
+    total += buf.length;
+    assert.equal(buf.toString('ascii', 0, 4), 'glTF', id + ' glb magic');
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.toString('utf8', 20, 20 + jsonLen));
+    assert.ok(gltf.meshes.length >= (id === 'egg' ? 1 : 2), id + ' meshes');
+    assert.ok(gltf.materials.length >= 1, id + ' materials');
+    assert.ok(buf.length < 400_000, id + ' size ' + buf.length);
+    if (id === 'chicken') {
+      const names = gltf.nodes.map((n) => n.name);
+      assert.ok(names.includes('wingL') && names.includes('wingR'), 'chicken wings');
+    }
+  }
+  assert.ok(total < 3_000_000, 'glb total ' + total);
+  console.log('Verified 17 cargo GLB models, total', total, 'bytes');
+}

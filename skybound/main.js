@@ -13,12 +13,16 @@ import { createWorld } from './world.js';
 import { createBody } from './body.js';
 import { createBird } from './bird.js';
 import { Combat } from './combat.js';
+import { Intro } from './intro.js';
+import { createTouchControls } from './touch.js';
+import { Delivery } from './delivery.js';
 import { Sfx } from './sound.js';
-import { cargoById, CARGO } from './cargo.js';
+import { cargoById, CARGO, preloadCargoModels, cargoModelsLoaded } from './cargo.js';
 
 import { loadGround } from './surface.js';
 import { createSky, air } from './atmosphere.js';
 async function boot() {
+  const cargoModels = preloadCargoModels();
   const groundMaterial = await loadGround();
   const scene = new T.Scene(),
     V = T.Vector3;
@@ -43,16 +47,30 @@ async function boot() {
   const ground = floorAt;
   const f = new Flight(solidAtPoint, GameKit.motion, wallAt, waterAt);
   const splash = new Splash(scene);
-  const journey = new Journey(f);
+  const journey = new Journey(f, { fixedFirstCargo: 'pan', introRaid: true });
   const hud = new HUD(journey);
   const villages = createVillages(scene);
   const world = createWorld(scene, groundMaterial),
     body = createBody(scene),
     bird = createBird(scene);
   const sfx = new Sfx();
+  await cargoModels;
   const combat = new Combat(scene, journey, sfx);
-  journey.onEvent = (kind, data) => combat.handleEvent(kind, data);
+  const delivery = new Delivery(scene, journey, combat, sfx);
+  journey.onEvent = (kind, data) => {
+    combat.handleEvent(kind, data);
+    if (kind === 'deliver') delivery.start();
+  };
+  const intro = new Intro(scene, journey, combat, ground);
+  document.body.classList.add('intro');
+  let birdPerched = true;
+  intro.onDone = () => {
+    document.body.classList.remove('intro');
+    heading = f.yaw;
+    facing.copy(f.forward);
+  };
   const $ = (id) => document.getElementById(id);
+  let frozenCamera = null;
   let flyover = null,
     showTime = 0;
   function endPreview() {
@@ -125,15 +143,27 @@ async function boot() {
   function resetInput() {
     f.release();
     f.keys.clear();
+    f.stick = null;
     f.aim = null;
     f.charge = 0;
     f.charging = false;
   }
-  $('hint').textContent = '클릭해서 시작';
+  let touchMode = matchMedia('(pointer: coarse)').matches; // 터치스크린 노트북은 데스크톱 조작 유지, 첫 터치 때 전환
+  if (touchMode) document.body.classList.add('touch');
+  $('hint').textContent = touchMode ? '터치해서 시작' : '클릭해서 시작';
+  function startPlaying() {
+    if (playing) return;
+    playing = true;
+    sfx.ensure();
+    $('hint').hidden = true;
+    if (!intro.done) intro.start();
+  }
   document.addEventListener('pointerlockchange', () => {
+    if (touchMode) return;
     playing = document.pointerLockElement === canvas;
     resetInput();
     if (!playing) document.body.classList.remove('tour', 'destination');
+    else if (!intro.done) intro.start();
     $('hint').hidden = playing;
     $('hint').textContent = '클릭해서 계속';
   });
@@ -142,8 +172,13 @@ async function boot() {
   });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.onmousedown = (e) => {
+    if (touchMode) return;
     if (!playing) {
       canvas.requestPointerLock();
+      return;
+    }
+    if (!intro.done) {
+      intro.skip();
       return;
     }
     if (flyover) {
@@ -163,7 +198,7 @@ async function boot() {
     }
   };
   addEventListener('mousemove', (e) => {
-    if (playing && !flyover) f.look(e.movementX, e.movementY);
+    if (playing && !flyover && intro.done) f.look(e.movementX, e.movementY);
   });
   addEventListener('mouseup', (e) => {
     if (e.button === 0 && f.aim) {
@@ -174,6 +209,10 @@ async function boot() {
   addEventListener('keydown', (e) => {
     sfx.ensure();
     if (!playing || e.repeat) return;
+    if (!intro.done) {
+      if (e.code === 'Space') intro.skip();
+      return;
+    }
     if (flyover) {
       if (e.code === 'Space') endPreview();
       return;
@@ -195,23 +234,88 @@ async function boot() {
   });
   addEventListener('blur', () => {
     resetInput();
-    document.exitPointerLock();
+    if (!touchMode) document.exitPointerLock();
+  });
+  $('skip').addEventListener('click', () => {
+    if (!intro.done) intro.skip();
+    else if (flyover) endPreview();
+  });
+  // 모바일: 좌클릭=터치, 우클릭=프레스 (touch.js)
+  const touch = createTouchControls({
+    stick(x, y) {
+      f.stick = x || y ? { x, y } : null;
+    },
+    look(dx, dy) {
+      if (playing && !flyover && intro.done) f.look(dx, dy);
+    },
+    screenTap() {
+      if (!touchMode) {
+        touchMode = true;
+        document.body.classList.add('touch');
+      }
+      if (!playing) startPlaying();
+      else if (flyover) endPreview();
+    },
+    jumpStart() {
+      if (!playing || flyover || !intro.done || journey.failed) return;
+      sfx.ensure();
+      journey.beginCharge();
+    },
+    jumpEnd() {
+      if (f.charging) {
+        const size = 3 + f.charge * 12;
+        if (journey.jump()) burst(null, size);
+      }
+    },
+    attackStart() {
+      if (!playing || flyover || !intro.done || journey.failed) return;
+      sfx.ensure();
+      if (f.grounded && !f.charging) combat.tryAttack();
+      else journey.startKick();
+    },
+    attackDrag(dx, dy) {
+      if (f.aim) f.look(dx * 2.4, dy * 2.4);
+    },
+    attackEnd() {
+      if (f.aim) journey.releaseKick();
+    },
+    swingStart() {
+      if (!playing || flyover || !intro.done || journey.failed) return;
+      sfx.ensure();
+      aimCamera(f.v.length(), 0);
+      journey.shoot(camera.position, camera.getWorldDirection(new V()));
+    },
+    swingEnd() {
+      f.release();
+    },
+    retry() {
+      if (playing && intro.done && !flyover) journey.retry();
+    },
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && touchMode && playing) {
+      playing = false;
+      resetInput();
+      f.stick = null;
+      $('hint').hidden = false;
+      $('hint').textContent = '터치해서 계속';
+    }
   });
   // Keep an idle figure facing the last direction of travel as the camera orbits.
   const facing = new V(0, 0, -1);
   let heading = 0;
   let avoidance = 0;
-  function pose() {
+  function pose(dt = tick) {
     if (!f.grounded || f.charging || f.v.lengthSq() > 1 || f.anchor) {
       const direction = f.grounded && !f.charging && !f.anchor ? f.v : f.forward;
       const turn = Math.atan2(direction.x, -direction.z) - heading;
       heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.12;
       facing.set(Math.sin(heading), 0, -Math.cos(heading));
     }
-    body.step({ ...f, forward: facing, dt: tick, failed: journey.failed, attack: combat.bodyAttack, carrySling: combat.held.sling });
+    body.step({ ...f, forward: facing, dt, failed: journey.failed, attack: combat.bodyAttack, carrySling: combat.held.sling });
   }
   function aimCamera(speed, dt) {
-    const distance = 6.3 + Math.min(2.4, speed * 0.019);
+    const distance = 6.3 + Math.min(2.4, speed * 0.019) + (combat.threats?.cameraPull || 0);
     const lift = f.right.clone().cross(f.view);
     const focus = f.p.clone();
     focus.y += 1.15;
@@ -266,14 +370,23 @@ async function boot() {
     const dt = elapsed * (f.aim ? 0.34 : 1);
     if (playing) showTime += elapsed;
     let arrived = false;
-    if (playing && !flyover) combat.preStep(dt);
-    if (playing && !flyover) acc += dt;
+    if (playing && !flyover && intro.done) combat.preStep(dt);
+    if (playing && intro.done && delivery.active) {
+      const legBefore = journey.leg;
+      delivery.update(elapsed);
+      if (legBefore !== journey.leg) arrived = true; // 배달 완료 → 다음 마을 미리보기
+    }
+    if (!intro.done) {
+      intro.update(playing ? elapsed : 0, camera);
+      pose(playing ? Math.min(elapsed, 1 / 30) : tick);
+      acc = 0;
+    } else if (playing && !flyover) acc += dt;
     else if (!body.ready) pose();
     while (acc >= tick) {
       const landed = f.grounded;
       const leg = journey.leg;
       journey.step();
-      arrived = leg !== journey.leg;
+      arrived = arrived || leg !== journey.leg;
       if (resets !== journey.resets) {
         resets = journey.resets;
         body.ready = false;
@@ -291,15 +404,23 @@ async function boot() {
         break;
       }
     }
+    combat.resolveColliders(f);
     const speed = f.v.length();
-    if (!flyover) {
+    if (!flyover && intro.done) {
       const departure = arrived ? camera.clone() : null;
       if (arrived) {
         heading = f.yaw;
         facing.copy(f.forward);
         avoidance = 0;
       }
-      aimCamera(speed, dt);
+      if (frozenCamera) {
+        camera.position.copy(frozenCamera.pos);
+        camera.lookAt(frozenCamera.look);
+      } else if (delivery.active && delivery.cameraPose) {
+        const poseCam = delivery.cameraPose;
+        camera.position.lerp(poseCam.pos, 1 - Math.exp(-dt * 3.2));
+        camera.lookAt(poseCam.look);
+      } else aimCamera(speed, dt);
       camera.fov = T.MathUtils.lerp(
         camera.fov,
         56 + Math.min(speed * 0.155, 26) - f.charge * 6,
@@ -325,7 +446,7 @@ async function boot() {
     camera.updateProjectionMatrix();
     const center = flyover ? camera.position : f.p;
     // Do not rebuild terrain, trees and settlements at camera speed.
-    if (!flyover && playing && forecastFor !== journey.leg && f.time > 0.2) {
+    if (!flyover && intro.done && playing && forecastFor !== journey.leg && f.time > 0.2) {
       forecastFor = journey.leg;
       planned = nextLeg(forecastFor.to, new Set([...journey.visited, forecastFor.to.id]));
     }
@@ -333,7 +454,14 @@ async function boot() {
     splash.step(f.entry, playing ? dt : 0);
     villages(playing ? dt : 0);
     airflow(speed);
-    bird({ ...f, hand: body.hand, dt: playing ? dt : 0 });
+    if (birdPerched && intro.done && (!f.grounded || f.p.distanceTo(intro.perch) > 16)) birdPerched = false;
+    bird({
+      ...f,
+      hand: body.hand,
+      dt: playing ? dt : 0,
+      perch: birdPerched ? intro.perch : null,
+      perchFlap: intro.birdExcited,
+    });
     combat.update(playing ? dt : 0, { body, camera, playing });
     if (!flyover && combat.shake > 0) {
       camera.position.x += (Math.random() - 0.5) * combat.shake * 0.22;
@@ -352,7 +480,7 @@ async function boot() {
       arrow.setDirection(f.aim);
     }
     camera.updateMatrixWorld();
-    if (!flyover || !playing || arrived) hud.render(camera, dt, playing, combat);
+    if (intro.done && (!flyover || !playing || arrived)) hud.render(camera, dt, playing, combat);
     $('speed').textContent = Math.round(speed * 3.6);
     $('alt').textContent = '고도 ' + Math.round(f.p.y) + ' m';
     $('aim').style.setProperty('--power', f.charge * 100 + '%');
@@ -362,30 +490,53 @@ async function boot() {
     finish.render(center, showTime);
     requestAnimationFrame(frame);
   }
-  // 검수·자동화 훅 (배포본 마커: cargo-combat-1)
+  // 검수·자동화 훅 (배포본 마커: skybound-prd-1)
   window.__skybound = {
-    version: 'cargo-combat-1',
+    version: 'skybound-prd-1',
     journey,
     flight: f,
     combat,
+    threats: combat.threats,
     body,
     camera,
     scene,
+    renderer,
     cargoList: CARGO.map((c) => c.id),
+    cargoModelsLoaded: cargoModelsLoaded(),
     capture() {
       finish.render(f.p, showTime);
       return canvas.toDataURL('image/png');
     },
+    intro,
+    touch,
+    delivery,
+    freezeCamera(pos, look) {
+      frozenCamera = pos ? { pos: new V(...pos), look: new V(...look) } : null;
+    },
     start() {
-      playing = true;
-      $('hint').hidden = true;
-
+      startPlaying();
+    },
+    skipIntro() {
+      startPlaying();
+      intro.skip();
     },
     setCargo(id) {
       journey.cargo = cargoById(id);
       journey.cargoAge = 0;
       journey.applyCargo();
       combat.held.setCargo(id);
+    },
+    forceAA(kind = 'cannon', ahead = 46, lateral = 16) {
+      return combat.threats.forceAA(kind, ahead, lateral);
+    },
+    forceBoss() {
+      const to = journey.leg.to;
+      f.p.set(to.x, ground(to.x, to.z), to.z);
+      f.v.set(0, 0, 0);
+      f.grounded = true;
+      journey.phase = 'travel';
+      journey.hp = Math.max(journey.hp, 60);
+      journey.startBoss();
     },
     forceRaid() {
       const to = journey.leg.to;

@@ -20,7 +20,11 @@ const deterministic = (flight) => {
 };
 const flat = () => deterministic(new Flight(() => 0, motion));
 function run(j, n) {
-  for (let i = 0; i < n; i++) j.step();
+  for (let i = 0; i < n; i++) {
+    j.step();
+    // 배달 연출(delivery.js) 종료를 흉내 낸다: 중앙에서 건네고 다음 짐 수령
+    if (j.phase === 'deliver') j.finishDelivery();
+  }
 }
 assert.deepEqual([0, 0.25, 0.5, 0.75, 1].map(jumpCost), [3, 5, 9, 14, 20]);
 assert.deepEqual([383, 450, 451, 1200, 2100].map(budgetFor), [50, 50, 55, 100, 160]);
@@ -76,7 +80,7 @@ last.f.grounded = false;
 last.hp = 0;
 run(last, 40);
 assert.equal(last.visited.size, 0);
-run(last, 620); // 착지 + 주민 수령 연출(1.7초) 뒤 배달 완료
+run(last, 620); // 착지 + 우체국 배달 연출 뒤 배달 완료
 assert.equal(last.visited.size, 1);
 assert.equal(last.leg.to.id, 'port');
 const real = deterministic(new Flight(floorAt, motion, wallAt, waterAt));

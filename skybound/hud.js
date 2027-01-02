@@ -23,14 +23,18 @@ export class HUD {
     }
     el('distance').textContent = meters(distance);
     const cargo = this.trip.cargo;
-    const cargoKey = cargo.id + ':' + this.trip.score + ':' + this.trip.phase + ':' + (combat?.remaining ?? 0);
+    const cargoKey = cargo.id + ':' + this.trip.score + ':' + this.trip.phase + ':' + (combat?.remaining ?? 0) + ':' + (combat?.threats?.bossActive ? 1 : 0);
     if (this.cargoKey !== cargoKey) {
       this.cargoKey = cargoKey;
       el('cargoName').textContent = '짐 ' + cargo.name;
       el('score').textContent = '배달 완료 ' + this.trip.score;
       el('thieves').textContent =
-        this.trip.phase === 'combat' ? '도둑 ' + (combat?.remaining ?? 0) + '명 남음' : '';
-      el('thieves').hidden = this.trip.phase !== 'combat';
+        this.trip.phase === 'combat'
+          ? '도둑 ' + (combat?.remaining ?? 0) + '명 남음'
+          : this.trip.phase === 'boss'
+            ? '거인: 속도로 부딪혀라'
+            : '';
+      el('thieves').hidden = this.trip.phase !== 'combat' && this.trip.phase !== 'boss';
     }
     el('hp').textContent = hp > 0 && hp < 1 ? '<1' : Math.floor(hp + 1e-7);
     el('health').classList.toggle('low', hp < Math.max(10, budget * 0.2));
@@ -41,6 +45,11 @@ export class HUD {
       : !this.trip.failed && !hp && !f.grounded
         ? '관성으로 착지'
         : '';
+    const threats = combat?.threats;
+    el('aaWarn').hidden = !(threats && threats.warning > 0);
+    const bossOn = !!(threats && threats.bossActive && this.trip.phase === 'boss');
+    el('bossBar').hidden = !bossOn;
+    if (bossOn) el('bossLife').style.width = threats.bossRatio * 100 + '%';
     const note = el('notice');
     note.hidden = !notice;
     if (notice) {

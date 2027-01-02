@@ -117,6 +117,41 @@ export class Sfx {
   pop() {
     this.tone(520, 0.08, { gain: 0.12, slide: 420 });
   }
+  // 대공 예고 비프 (발사 직전일수록 높고 빠르게 호출된다)
+  warnBeep(step = 0) {
+    this.tone(880 + step * 220, 0.09, { type: 'square', gain: 0.055 });
+  }
+  cannon() {
+    this.noise(0.5, { freq: 500, type: 'lowpass', gain: 0.6, slideTo: 70 });
+    this.tone(58, 0.55, { gain: 0.5, slide: -26 });
+  }
+  rocket() {
+    this.noise(0.9, { freq: 900, type: 'bandpass', gain: 0.34, q: 0.8, slideTo: 2600 });
+    this.tone(180, 0.7, { type: 'sawtooth', gain: 0.08, slide: 420 });
+  }
+  blast(big = false) {
+    this.noise(big ? 0.8 : 0.45, { freq: 700, type: 'lowpass', gain: big ? 0.65 : 0.45, slideTo: 60 });
+    this.tone(big ? 46 : 64, big ? 0.8 : 0.5, { gain: 0.5, slide: -24 });
+  }
+  // 거인: 낮은 포효·발소리·먹는 소리·충돌
+  roar(pain = false) {
+    const base = pain ? 118 : 82;
+    this.tone(base, 0.85, { type: 'sawtooth', gain: 0.3, slide: pain ? 90 : -28 });
+    this.tone(base * 1.5, 0.7, { type: 'square', gain: 0.12, slide: pain ? 60 : -18, delay: 0.05 });
+    this.noise(0.6, { freq: 320, type: 'lowpass', gain: 0.24, slideTo: 140 });
+  }
+  stomp() {
+    this.tone(52, 0.28, { gain: 0.42, slide: -18 });
+    this.noise(0.16, { freq: 240, type: 'lowpass', gain: 0.3 });
+  }
+  chomp() {
+    this.noise(0.1, { freq: 600, type: 'lowpass', gain: 0.3, slideTo: 180 });
+    this.tone(140, 0.12, { gain: 0.16, slide: -60, delay: 0.02 });
+  }
+  giantHit(strength = 1) {
+    this.thud(0.3 + 0.3 * strength, 62);
+    this.noise(0.3, { freq: 380, type: 'lowpass', gain: 0.34 * strength, slideTo: 110 });
+  }
   // 짐별 타격음
   hit(id) {
     switch (id) {
