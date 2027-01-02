@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { TrailMap } from './trail-map.js';
+import { massAt } from './cargo.js';
 const el = (id) => document.getElementById(id);
 const meters = (n) => Math.round(n).toLocaleString('ko-KR') + ' m';
 export class HUD {
@@ -36,6 +37,22 @@ export class HUD {
             : '';
       el('thieves').hidden = this.trip.phase !== 'combat' && this.trip.phase !== 'boss';
     }
+    // 운반 상태 UI: 짐 이름만이 아니라 질량·특성이 체감에 주는 영향을 읽게 한다.
+    // (블랙박스 방지: "아 이래서 이랬구나"가 화면에서 납득돼야 한다)
+    const mass = massAt(cargo, this.trip.cargoAge || 0);
+    const traits = ['질량 ×' + mass.toFixed(2).replace(/0$/, '')];
+    if (mass >= 1.5) traits.push('무거움·낙하 빠름');
+    else if (mass <= 0.6) traits.push('가벼움');
+    if (cargo.landingMul) traits.push('착지피해 ×' + cargo.landingMul);
+    if (cargo.buoyancy) traits.push('부력·계속 떠오름');
+    if (cargo.melt) traits.push('녹는 중·점점 가벼워짐');
+    if (cargo.blind) traits.push('퍼덕임·얼굴 가림');
+    if (cargo.explode) traits.push('폭발');
+    else if (cargo.aoe) traits.push('범위 충격');
+    if (cargo.shake) traits.push('3콤보 흔들기');
+    traits.push('평타 피해 ' + cargo.damage);
+    const traitText = traits.join(' · ');
+    if (this.traitText !== traitText) { this.traitText = traitText; el('cargoTraits').textContent = traitText; }
     el('hp').textContent = hp > 0 && hp < 1 ? '<1' : Math.floor(hp + 1e-7);
     el('health').classList.toggle('low', hp < Math.max(10, budget * 0.2));
     el('life').style.width = (100 * hp) / budget + '%';

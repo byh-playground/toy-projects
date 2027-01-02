@@ -26,6 +26,9 @@ export class Flight {
   pitch = defaultPitch;
   time = 0;
   kickTime = 0;
+  rollT = 0; rollDur = 0.55; rollCd = 0; rollDir = new V(0,0,-1);
+  get rolling(){ return this.rollT > 0; }
+  get roll(){ return this.rollT > 0 ? { t: 1 - this.rollT / this.rollDur, dir: this.rollDir } : null; }
   anchor = null;
   // 짐 성질(수치 근사): Journey가 짐에 맞춰 채운다. 질량 배율이 점프·발차기
   // 충격과 낙하를 바꾸고, 부력(풍선)은 공중에서 계속 떠오르게 한다.
@@ -68,6 +71,19 @@ export class Flight {
       .copy(this.forward)
       .multiplyScalar(Math.cos(this.pitch))
       .addScaledVector(up, Math.sin(this.pitch));
+  }
+  // 구르기(Shift/모바일 버튼): 패턴 회피. 입력 방향으로 몸을 던져 지면을 구른다.
+  startRoll() {
+    if (!this.grounded || this.charging || this.rollT > 0 || this.rollCd > 0 || this.anchor) return false;
+    const move = this.forward.clone().multiplyScalar(this.keys.has('KeyW') - this.keys.has('KeyS'))
+      .addScaledVector(this.right, this.keys.has('KeyD') - this.keys.has('KeyA'));
+    if (this.stick) move.addScaledVector(this.forward, this.stick.y).addScaledVector(this.right, this.stick.x);
+    this.rollDir.copy(move.lengthSq() > 0.04 ? move.normalize() : this.forward);
+    this.rollT = this.rollDur;
+    this.rollCd = this.rollDur + 0.28;
+    this.v.x = this.rollDir.x * 12.5; this.v.z = this.rollDir.z * 12.5; this.v.y = 0;
+    this.drive = 0;
+    return true;
   }
   startKick() {
     if (this.grounded || this.kickTime > 0) return;
@@ -203,6 +219,7 @@ export class Flight {
     this.walked = this.landingSpeed = this.wallSpeed = 0;
     this.impact = Math.max(0, this.impact - tick * 2.4);
     this.kickTime = Math.max(0, this.kickTime - tick);
+    this.rollCd = Math.max(0, this.rollCd - tick);
     if (!this.kickTime) this.kick = null;
     const move = this.forward
       .clone()
@@ -211,7 +228,14 @@ export class Flight {
     if (this.stick) move.addScaledVector(this.forward, this.stick.y).addScaledVector(this.right, this.stick.x);
     const moveMag = Math.min(1, move.length());
     if (moveMag > 0) move.normalize();
-    if (this.grounded) {
+    if (this.rollT > 0) {
+      // 구르기 속도 곡선: 진입 빠르게, 등 구를 때 유지, 일어설 때 감속
+      this.rollT = Math.max(0, this.rollT - tick);
+      const rt = 1 - this.rollT / this.rollDur;
+      const speed = 12.5 - 5.5 * rt * rt;
+      v.x = this.rollDir.x * speed; v.z = this.rollDir.z * speed; v.y = Math.min(v.y, 0);
+      this.drive = 0;
+    } else if (this.grounded) {
       if (this.charging) this.charge = Math.min(1, this.charge + tick / (0.88 * (0.8 + 0.2 * this.cargoMass)));
       const speed = v.length();
       if (speed < 15) {
